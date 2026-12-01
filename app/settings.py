@@ -1,0 +1,97 @@
+"""Settings aus SQLite mit Cache. Secrets verlassen den Server nie im Klartext."""
+
+from __future__ import annotations
+
+from typing import Callable
+
+from . import config
+from .db import Database
+
+PLAIN_KEYS = ("spoolman_url", "scale_ip", "openrouter_model", "telegram_chat_id")
+SECRET_KEYS = ("openrouter_api_key", "telegram_bot_token")
+INTERNAL_KEYS = ("password_hash",)
+
+
+def normalize_url(url: str) -> str:
+    url = (url or "").strip().rstrip("/")
+    if url and "://" not in url:
+        url = "http://" + url
+    if url.endswith("/api/v1"):
+        url = url[: -len("/api/v1")]
+    return url
+
+
+def normalize_host(value: str) -> str:
+    value = (value or "").strip()
+    for prefix in ("http://", "https://", "ws://", "wss://"):
+        if value.lower().startswith(prefix):
+            value = value[len(prefix):]
+    return value.split("/")[0].strip()
+
+
+class Settings:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self._values: dict[str, str] = {}
+        self._listeners: list[Callable[[set[str]], None]] = []
+
+    async def load(self) -> None:
+        self._values = await self.db.all_settings()
+
+    def on_change(self, callback: Callable[[set[str]], None]) -> None:
+        self._listeners.append(callback)
+
+    def get(self, key: str, default: str = "") -> str:
+        return self._values.get(key, default)
+
+    @property
+    def spoolman_url(self) -> str:
+        return normalize_url(self._values.get("spoolman_url") or config.SPOOLMAN_URL_DEFAULT)
+
+    @property
+    def scale_ip(self) -> str:
+        return normalize_host(self._values.get("scale_ip", ""))
+
+    @property
+    def openrouter_model(self) -> str:
+        return self._values.get("openrouter_model") or config.DEFAULT_OPENROUTER_MODEL
+
+    @property
+    def password_hash(self) -> str:
+        return self._values.get("password_hash", "")
+
+    async def update(self, values: dict[str, str | None]) -> set[str]:
+        changed = set()
+        for key, value in values.items():
+            if key == "spoolman_url" and value is not None:
+                value = normalize_url(value)
+            if key == "scale_ip" and value is not None:
+                value = normalize_host(value)
+            if isinstance(value, str):
+                value = value.strip()
+            if value == "":
+                value = None
+            if self._values.get(key) == value:
+                continue
+            await self.db.set_setting(key, value)
+            if value is None:
+                self._values.pop(key, None)
+            else:
+                self._values[key] = value
+            changed.add(key)
+        if changed:
+            for callback in self._listeners:
+                callback(changed)
+        return changed
+
+    def public_view(self) -> dict:
+        """Settings für den Browser – Secrets nur als gesetzt/nicht gesetzt."""
+        return {
+            "spoolman_url": self.spoolman_url,
+            "spoolman_url_from_env": not self._values.get("spoolman_url") and bool(config.SPOOLMAN_URL_DEFAULT),
+            "scale_ip": self.scale_ip,
+            "openrouter_model": self.openrouter_model,
+            "openrouter_model_default": config.DEFAULT_OPENROUTER_MODEL,
+            "telegram_chat_id": self.get("telegram_chat_id"),
+            "secrets": {key: bool(self._values.get(key)) for key in SECRET_KEYS},
+        }

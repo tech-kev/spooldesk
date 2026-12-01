@@ -1,0 +1,245 @@
+"""Abonniert den Spoolman-WebSocket /api/v1/spool und schreibt jede Änderung in den Verlauf."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import Callable
+
+from websockets.asyncio.client import connect
+
+from .. import logic
+from ..db import Database
+from ..events import EventBus
+from ..spoolman import SpoolmanClient, SpoolmanError
+from .backoff import Backoff
+
+log = logging.getLogger(__name__)
+
+
+def ws_url(base_url: str) -> str:
+    if base_url.startswith("https://"):
+        return "wss://" + base_url[len("https://"):] + "/api/v1/spool"
+    if base_url.startswith("http://"):
+        return "ws://" + base_url[len("http://"):] + "/api/v1/spool"
+    return "ws://" + base_url + "/api/v1/spool"
+
+
+class SpoolmanWatcher:
+    def __init__(self, client: SpoolmanClient, db: Database, bus: EventBus, tracker: logic.SourceTracker,
+                 *, connect_fn: Callable = connect, backoff: Backoff | None = None) -> None:
+        self.client = client
+        self.db = db
+        self.bus = bus
+        self.tracker = tracker
+        self._connect = connect_fn
+        self.backoff = backoff or Backoff()
+        self.online = False
+        self.last_error = ""
+        self.version = ""
+        self.snapshots: dict[int, dict] = {}
+        self._wake = asyncio.Event()
+        self._skip_wait = False
+        self._ws = None
+        self._task: asyncio.Task | None = None
+        self._stopping = False
+        self._waiters: list[tuple[int, Callable[[dict], bool], asyncio.Future]] = []
+
+    # --- Lebenszyklus --------------------------------------------------------
+    async def start(self) -> None:
+        self.snapshots = await self.db.load_snapshots()
+        self._task = asyncio.create_task(self.run(), name="spoolman-ws")
+
+    async def stop(self) -> None:
+        self._stopping = True
+        self._wake.set()
+        if self._ws is not None:
+            await self._ws.close()
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except (asyncio.CancelledError, Exception):
+                pass
+
+    def reconnect_now(self) -> None:
+        """Sofort neu verbinden (z. B. nach URL-Änderung oder per Button)."""
+        self.backoff.reset()
+        self._skip_wait = True
+        self._wake.set()
+        if self._ws is not None:
+            asyncio.create_task(self._ws.close())
+
+    def status(self) -> dict:
+        return {
+            "online": self.online,
+            "url": self.client.base_url,
+            "version": self.version,
+            "error": self.last_error,
+            "retry_in": self.backoff.next_delay_hint if not self.online else None,
+        }
+
+    def _publish_status(self) -> None:
+        self.bus.publish("spoolman_status", self.status())
+
+    async def run(self) -> None:
+        while not self._stopping:
+            url = self.client.base_url
+            if not url:
+                self.last_error = "Keine Spoolman-URL konfiguriert"
+                self._publish_status()
+                await self._wait(None)
+                continue
+            try:
+                async with self._connect(ws_url(url), open_timeout=8, ping_interval=20, ping_timeout=20,
+                                         close_timeout=3, max_size=None) as ws:
+                    self._ws = ws
+                    await self._on_connected()
+                    async for raw in ws:
+                        await self.handle_message(raw)
+                    raise ConnectionError("Verbindung von Spoolman geschlossen")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 – jede Störung führt zum Reconnect
+                await self._on_disconnected(exc)
+            finally:
+                self._ws = None
+            if self._stopping:
+                break
+            await self._wait(self.backoff.next())
+
+    async def _wait(self, timeout: float | None) -> None:
+        if self._skip_wait:
+            self._skip_wait = False
+            return
+        self._wake.clear()
+        try:
+            await asyncio.wait_for(self._wake.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+
+    async def _on_connected(self) -> None:
+        try:
+            info = await self.client.info()
+            self.version = info.get("version", "")
+            self.client.invalidate_caches()
+            created = await self.client.ensure_verpackt_field()
+            if created:
+                await self.db.add_history(kind="spoolman", action="field_created", source=logic.SOURCE_SYSTEM,
+                                          message="Extra-Feld 'verpackt' in Spoolman angelegt")
+            await self.resync()
+        except SpoolmanError as exc:
+            raise ConnectionError(str(exc)) from exc
+        was_offline_logged = self.backoff.failures > 0
+        self.online = True
+        self.last_error = ""
+        self.backoff.reset()
+        log.info("Spoolman verbunden (%s, Version %s)", self.client.base_url, self.version)
+        await self._history_status("connected", "Spoolman verbunden" + (" (wieder)" if was_offline_logged else ""))
+        self._publish_status()
+
+    async def _on_disconnected(self, exc: Exception) -> None:
+        message = str(exc) or exc.__class__.__name__
+        if self.online:
+            log.warning("Spoolman-Verbindung verloren: %s", message)
+            await self._history_status("disconnected", f"Spoolman-Verbindung verloren: {message}")
+        elif self.backoff.failures == 0:
+            log.warning("Spoolman nicht erreichbar: %s (versuche es weiter im Hintergrund)", message)
+        else:
+            log.debug("Spoolman weiterhin nicht erreichbar: %s", message)
+        self.online = False
+        self.last_error = message
+        self._publish_status()
+
+    async def _history_status(self, action: str, message: str) -> None:
+        entry = await self.db.add_history(kind="spoolman", action=action, source=logic.SOURCE_SYSTEM, message=message)
+        self.bus.publish("history", entry)
+
+    # --- Abgleich & Events ------------------------------------------------------
+    async def resync(self) -> None:
+        """Gleicht den gespeicherten Stand mit Spoolman ab (Änderungen während einer Unterbrechung)."""
+        spools = await self.client.list_spools(allow_archived=True)
+        current = {s["id"]: s for s in spools}
+        first_run = not self.snapshots
+        if not first_run:
+            for spool_id, spool in current.items():
+                before = self.snapshots.get(spool_id)
+                diff = logic.diff_spools(before, spool)
+                if before is not None and logic.diff_is_empty(diff):
+                    continue
+                await self._record(spool_id, "added" if before is None else "updated", before, spool, diff,
+                                   source=logic.SOURCE_OTHER, message="Während Verbindungsunterbrechung geändert")
+            for spool_id, before in self.snapshots.items():
+                if spool_id not in current:
+                    await self._record(spool_id, "deleted", before, None, logic.diff_spools(before, None),
+                                       source=logic.SOURCE_OTHER, message="Während Verbindungsunterbrechung gelöscht")
+        self.snapshots = current
+        await self.db.replace_snapshots(current)
+
+    async def handle_message(self, raw: str | bytes) -> None:
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(event, dict) or event.get("resource") != "spool" or "payload" not in event:
+            return
+        spool = event["payload"]
+        spool_id = spool.get("id")
+        if spool_id is None:
+            return
+        etype = event.get("type", "updated")
+        before = self.snapshots.get(spool_id)
+        after = None if etype == "deleted" else spool
+        diff = logic.diff_spools(before, after)
+        if etype == "updated" and before is not None and logic.diff_is_empty(diff):
+            source = self.tracker.determine(spool_id, diff)  # Marker verbrauchen
+            self._update_snapshot(spool_id, after)
+            await self.db.save_snapshot(spool_id, after)
+            self._notify_waiters(spool_id, spool)
+            self.bus.publish("spool_changed", {"id": spool_id, "type": etype})
+            return
+        source = self.tracker.determine(spool_id, diff, added=etype == "added")
+        await self._record(spool_id, etype, before, after, diff, source=source)
+        self._update_snapshot(spool_id, after)
+        await self.db.save_snapshot(spool_id, after)
+        self._notify_waiters(spool_id, spool)
+        self.bus.publish("spool_changed", {"id": spool_id, "type": etype})
+
+    def _update_snapshot(self, spool_id: int, spool: dict | None) -> None:
+        if spool is None:
+            self.snapshots.pop(spool_id, None)
+        else:
+            self.snapshots[spool_id] = spool
+
+    async def _record(self, spool_id: int, action: str, before: dict | None, after: dict | None, diff: dict,
+                      *, source: str, message: str | None = None) -> None:
+        ref = after or before or {}
+        number = (ref.get("location") or "") or None
+        entry = await self.db.add_history(kind="spool", action=action, source=source, spool_id=spool_id,
+                                          number=number, label=logic.label_of(ref) if ref else None,
+                                          diff=diff, message=message)
+        self.bus.publish("history", entry)
+
+    # --- Warten auf bestimmte Änderungen (Schreib-Flow) -------------------------
+    def _notify_waiters(self, spool_id: int, spool: dict) -> None:
+        for waiter in list(self._waiters):
+            wid, predicate, future = waiter
+            if wid == spool_id and not future.done():
+                try:
+                    matched = predicate(spool)
+                except Exception:  # noqa: BLE001
+                    matched = False
+                if matched:
+                    future.set_result(spool)
+
+    def expect_update(self, spool_id: int, predicate: Callable[[dict], bool]) -> asyncio.Future:
+        """Registriert einen Waiter, der mit der nächsten passenden Spulen-Änderung erfüllt wird."""
+        future = asyncio.get_running_loop().create_future()
+        entry = (int(spool_id), predicate, future)
+        self._waiters.append(entry)
+        future.add_done_callback(lambda _f: self._waiters.remove(entry) if entry in self._waiters else None)
+        return future
+
+    def cached_spools(self) -> list[dict]:
+        return list(self.snapshots.values())

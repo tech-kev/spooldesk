@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block content %}
+<div x-data="historyPage()" x-cloak class="space-y-4">
+  <details class="card group p-4" :open="!!(f.spool_id || f.number || f.source || f.kind || f.since || f.until)">
+    <summary class="flex cursor-pointer list-none items-center justify-between font-semibold">
+      <span class="inline-flex items-center gap-2">{{ icon("search", "size-5") }}Filter</span>
+      <span class="text-xs text-muted" x-show="f.spool_id || f.number || f.source || f.kind || f.since || f.until">aktiv</span>
+    </summary>
+    <div class="mt-4 grid grid-cols-2 gap-3">
+      <div><label class="label">Nummer</label><input class="input" inputmode="numeric" x-model="f.number" placeholder="z. B. 17"></div>
+      <div><label class="label">Spoolman-ID</label><input class="input" inputmode="numeric" x-model="f.spool_id" placeholder="z. B. 96"></div>
+      <div>
+        <label class="label">Quelle</label>
+        <select class="input" x-model="f.source">
+          <option value="">Alle</option><option value="scale">Waage</option><option value="tool">Tool</option>
+          <option value="other">Andere</option><option value="system">System</option>
+        </select>
+      </div>
+      <div>
+        <label class="label">Art</label>
+        <select class="input" x-model="f.kind">
+          <option value="">Alle</option><option value="spool">Spulen-Änderungen</option>
+          <option value="scale">Waage-Ereignisse</option><option value="spoolman">Spoolman-Verbindung</option>
+        </select>
+      </div>
+      <div><label class="label">Von</label><input class="input" type="date" x-model="f.since"></div>
+      <div><label class="label">Bis</label><input class="input" type="date" x-model="f.until"></div>
+    </div>
+    <div class="mt-4 grid grid-cols-2 gap-2">
+      <button type="button" class="btn btn-secondary" @click="reset()">Zurücksetzen</button>
+      <button type="button" class="btn btn-primary" @click="load()">Anwenden</button>
+    </div>
+  </details>
+
+  <p class="text-xs text-muted">Die Quelle ist heuristisch: <b>Waage</b> = dieselbe Spule wurde in den letzten ~30 s von FilaMan gelesen,
+    <b>Tool</b> = von SpoolDesk ausgelöst, <b>Andere</b> = alles andere (z. B. Spoolman-UI, Drucker).</p>
+
+  <template x-if="loading && !entries.length"><div class="card p-8 text-center text-muted">Lade …</div></template>
+  <template x-if="!loading && !entries.length"><div class="card p-8 text-center text-muted">Keine Einträge.</div></template>
+
+  <template x-for="g in groups()" :key="g.day">
+    <section>
+      <h2 class="mb-2 text-sm font-bold uppercase tracking-wide text-muted" x-text="g.day"></h2>
+      <div class="card divide-y divide-line">
+        <template x-for="e in g.items" :key="e.id">
+          <div class="flex gap-3 p-3">
+            <div class="grid size-10 shrink-0 place-items-center rounded-xl"
+                 :class="e.kind === 'spool' ? 'bg-accent/15 text-accent' : (e.action === 'disconnected' || e.action === 'tag_write_failed' ? 'bg-rose-500/15 text-rose-500' : 'bg-card2 text-muted')">
+              <template x-if="e.kind === 'spool'"><span>{{ icon("spools", "size-5") }}</span></template>
+              <template x-if="e.kind === 'scale'"><span>{{ icon("nfc", "size-5") }}</span></template>
+              <template x-if="e.kind === 'spoolman'"><span>{{ icon("plug", "size-5") }}</span></template>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span class="text-xs tabular-nums text-muted" x-text="fmtTime(e.ts)"></span>
+                <span class="badge" :class="'src-' + e.source" x-text="sourceLabel(e.source)"></span>
+                <template x-if="e.number"><span class="text-xs font-bold" x-text="/^\d+$/.test(e.number) ? '#' + e.number : e.number"></span></template>
+              </div>
+              <p class="mt-0.5 font-medium" x-text="historyTitle(e)"></p>
+              <template x-if="e.label">
+                <button type="button" class="block w-full truncate text-left text-sm text-muted underline-offset-2 hover:underline" x-text="e.label + (e.spool_id ? ' (Spule ' + e.spool_id + ')' : '')"
+                        @click="e.spool_id && $store.detail.show(e.spool_id)"></button>
+              </template>
+              <template x-for="line in diffLines(e)"><p class="text-sm" x-text="line"></p></template>
+            </div>
+          </div>
+        </template>
+      </div>
+    </section>
+  </template>
+
+  <button type="button" class="btn btn-secondary w-full" x-show="more && entries.length" @click="load(true)" :disabled="loading">Ältere laden</button>
+</div>
+{% endblock %}

@@ -1,0 +1,416 @@
+"""JSON-API für das Frontend (alle Routen geschützt, siehe Middleware)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import datetime
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from .. import auth, importer, logic
+from ..services.scale import ScaleError
+from ..settings import SECRET_KEYS, normalize_host, normalize_url
+from ..spoolman import SpoolmanError
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/api")
+
+
+def ctx_of(request: Request):
+    return request.app.state.ctx
+
+
+def spoolman_error(exc: SpoolmanError) -> HTTPException:
+    return HTTPException(status_code=502, detail=str(exc))
+
+
+async def _run(coro):
+    try:
+        return await coro
+    except SpoolmanError as exc:
+        raise spoolman_error(exc) from exc
+
+
+# ---------------------------------------------------------------------------
+# Status & Live-Events
+# ---------------------------------------------------------------------------
+
+@router.get("/status")
+async def status(request: Request):
+    ctx = ctx_of(request)
+    return {"scale": ctx.scale.status(), "spoolman": ctx.watcher.status()}
+
+
+@router.get("/events")
+async def events(request: Request):
+    ctx = ctx_of(request)
+    queue = ctx.bus.subscribe()
+
+    async def stream():
+        try:
+            yield "retry: 3000\n\n"
+            yield f"event: scale_status\ndata: {json.dumps(ctx.scale.status(), default=str)}\n\n"
+            yield f"event: spoolman_status\ndata: {json.dumps(ctx.watcher.status(), default=str)}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    message = await asyncio.wait_for(queue.get(), timeout=15)
+                    yield message
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            ctx.bus.unsubscribe(queue)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ---------------------------------------------------------------------------
+# Spulen
+# ---------------------------------------------------------------------------
+
+def _matches_query(summary: dict, query: str) -> bool:
+    query = query.strip().lower()
+    if not query:
+        return True
+    if query.isdigit():
+        return str(summary["number"] or "") == query or str(summary["id"]) == query
+    haystack = " ".join(str(summary.get(k) or "") for k in ("vendor", "material", "name", "location", "color_hex"))
+    return all(part in haystack.lower() for part in query.split())
+
+
+@router.get("/spools")
+async def list_spools(request: Request, state: str = "", q: str = ""):
+    ctx = ctx_of(request)
+    spools = await _run(ctx.spoolman.list_spools(allow_archived=True))
+    summaries = [logic.summarize(s) for s in spools]
+    counts = {key: 0 for key in logic.STATE_LABELS}
+    for s in summaries:
+        counts[s["state"]] += 1
+    states = {s for s in state.split(",") if s} or {logic.STATE_UNLABELED, logic.STATE_PACKED, logic.STATE_IN_USE}
+    result = [s for s in summaries if s["state"] in states and _matches_query(s, q)]
+    result.sort(key=lambda s: (s["number"] is None, s["number"] or 0, -(s["id"] or 0)))
+    return {"spools": result, "counts": counts, "next_number": logic.next_free_number(spools),
+            "state_labels": logic.STATE_LABELS}
+
+
+@router.get("/spools/{spool_id}")
+async def get_spool(request: Request, spool_id: int):
+    ctx = ctx_of(request)
+    spool = await _run(ctx.spoolman.get_spool(spool_id))
+    history = await ctx.db.query_history(spool_id=spool_id, limit=200)
+    return {"spool": logic.summarize(spool), "history": history}
+
+
+@router.get("/next-number")
+async def next_number(request: Request):
+    ctx = ctx_of(request)
+    spools = await _run(ctx.spoolman.list_spools(allow_archived=True))
+    return {"next_number": logic.next_free_number(spools)}
+
+
+class ConfirmBody(BaseModel):
+    confirm: bool = False
+
+
+@router.post("/spools/{spool_id}/unpack")
+async def unpack(request: Request, spool_id: int):
+    ctx = ctx_of(request)
+    spool = await _run(ctx.spoolman.update_spool(spool_id, extra={logic.VERPACKT_KEY: False}))
+    return {"spool": logic.summarize(spool)}
+
+
+@router.post("/spools/{spool_id}/archive")
+async def archive(request: Request, spool_id: int, body: ConfirmBody):
+    if not body.confirm:
+        raise HTTPException(400, "Archivieren muss bestätigt werden.")
+    ctx = ctx_of(request)
+    spool = await _run(ctx.spoolman.archive_spool(spool_id))
+    return {"spool": logic.summarize(spool)}
+
+
+class NumberBody(BaseModel):
+    number: int = Field(ge=1, le=99999)
+    packed: bool | None = None
+    archive_conflict: bool = False
+
+
+@router.post("/spools/{spool_id}/number")
+async def set_number(request: Request, spool_id: int, body: NumberBody):
+    ctx = ctx_of(request)
+    spools = await _run(ctx.spoolman.list_spools(allow_archived=True))
+    target = next((s for s in spools if s["id"] == spool_id), None)
+    if target is None:
+        raise HTTPException(404, "Spule nicht gefunden")
+    if target.get("archived"):
+        raise HTTPException(400, "Archivierte Spulen bekommen keine Nummer.")
+    conflict = logic.find_number_conflict(spools, body.number, exclude_id=spool_id)
+    if conflict is not None:
+        if not body.archive_conflict:
+            return JSONResponse(status_code=409, content={
+                "detail": f"Nummer {body.number} ist bereits vergeben.",
+                "conflict": logic.summarize(conflict),
+            })
+        await _run(ctx.spoolman.archive_spool(conflict["id"]))
+    extra = {logic.VERPACKT_KEY: body.packed} if body.packed is not None else None
+    spool = await _run(ctx.spoolman.update_spool(spool_id, extra=extra, fields={"location": str(body.number)},
+                                                 current=target))
+    return {"spool": logic.summarize(spool), "archived_conflict": conflict["id"] if conflict else None}
+
+
+class WriteBody(BaseModel):
+    packed: bool | None = None
+
+
+@router.post("/spools/{spool_id}/write-tag")
+async def write_tag(request: Request, spool_id: int, body: WriteBody | None = None):
+    ctx = ctx_of(request)
+    updates = {logic.VERPACKT_KEY: body.packed} if body and body.packed is not None else None
+    try:
+        return await ctx.scale.write_tag(spool_id, updates)
+    except ScaleError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except SpoolmanError as exc:
+        raise spoolman_error(exc) from exc
+
+
+# ---------------------------------------------------------------------------
+# Verlauf
+# ---------------------------------------------------------------------------
+
+def _parse_ts(value: str | None, end: bool = False) -> float | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        raise HTTPException(400, f"Ungültiges Datum: {value}") from None
+    if len(value) == 10 and end:
+        dt = dt.replace(hour=23, minute=59, second=59)
+    return dt.timestamp()
+
+
+@router.get("/history")
+async def history(request: Request, spool_id: int | None = None, number: str | None = None,
+                  source: str | None = None, kind: str | None = None, since: str | None = None,
+                  until: str | None = None, limit: int = 100, offset: int = 0):
+    ctx = ctx_of(request)
+    rows = await ctx.db.query_history(spool_id=spool_id, number=number, source=source or None, kind=kind or None,
+                                      since=_parse_ts(since), until=_parse_ts(until, end=True),
+                                      limit=limit, offset=offset)
+    return {"entries": rows}
+
+
+@router.post("/history/clear")
+async def clear_history(request: Request, body: ConfirmBody):
+    if not body.confirm:
+        raise HTTPException(400, "Löschen muss bestätigt werden.")
+    await ctx_of(request).db.clear_history()
+    log.info("Verlauf gelöscht")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Verbindungen
+# ---------------------------------------------------------------------------
+
+@router.post("/scale/connect")
+async def scale_connect(request: Request):
+    ctx = ctx_of(request)
+    if not ctx.settings.scale_ip:
+        raise HTTPException(400, "Keine Waagen-IP gesetzt (Einstellungen).")
+    ctx.scale.reconnect_now()
+    for _ in range(30):
+        await asyncio.sleep(0.25)
+        if ctx.scale.online:
+            break
+    return ctx.scale.status()
+
+
+class TestBody(BaseModel):
+    value: str | None = None
+
+
+@router.post("/scale/test")
+async def scale_test(request: Request, body: TestBody):
+    ctx = ctx_of(request)
+    ip = normalize_host(body.value or "") or ctx.settings.scale_ip
+    if not ip:
+        raise HTTPException(400, "Bitte eine IP-Adresse angeben.")
+    return await ctx.scale.test(ip)
+
+
+@router.post("/spoolman/test")
+async def spoolman_test(request: Request, body: TestBody):
+    ctx = ctx_of(request)
+    url = normalize_url(body.value or "") or ctx.settings.spoolman_url
+    if not url:
+        raise HTTPException(400, "Bitte eine URL angeben.")
+    try:
+        info = await ctx.spoolman.info(base_url=url)
+    except SpoolmanError as exc:
+        return {"ok": False, "error": str(exc)}
+    version = info.get("version", "?")
+    warning = None if version == "0.22.1" else f"Getestet mit Spoolman 0.22.1, gefunden {version}."
+    return {"ok": True, "version": version, "warning": warning}
+
+
+@router.post("/spoolman/reconnect")
+async def spoolman_reconnect(request: Request):
+    ctx = ctx_of(request)
+    ctx.watcher.reconnect_now()
+    for _ in range(40):
+        await asyncio.sleep(0.25)
+        if ctx.watcher.online:
+            break
+    return ctx.watcher.status()
+
+
+# ---------------------------------------------------------------------------
+# Einstellungen
+# ---------------------------------------------------------------------------
+
+@router.get("/settings")
+async def get_settings(request: Request):
+    return ctx_of(request).settings.public_view()
+
+
+class SettingsBody(BaseModel):
+    spoolman_url: str | None = None
+    scale_ip: str | None = None
+    openrouter_model: str | None = None
+    telegram_chat_id: str | None = None
+
+
+@router.put("/settings")
+async def put_settings(request: Request, body: SettingsBody):
+    ctx = ctx_of(request)
+    values = {k: v for k, v in body.model_dump().items() if v is not None}
+    await ctx.settings.update(values)
+    return ctx.settings.public_view()
+
+
+class SecretBody(BaseModel):
+    key: str
+    value: str | None = None  # None/leer = löschen
+
+
+@router.post("/settings/secret")
+async def set_secret(request: Request, body: SecretBody):
+    if body.key not in SECRET_KEYS:
+        raise HTTPException(400, "Unbekanntes Secret")
+    ctx = ctx_of(request)
+    await ctx.settings.update({body.key: (body.value or "").strip() or None})
+    return ctx.settings.public_view()
+
+
+class PasswordBody(BaseModel):
+    current: str
+    new: str
+
+
+@router.post("/settings/password")
+async def change_password(request: Request, body: PasswordBody):
+    ctx = ctx_of(request)
+    if not auth.verify_password(ctx.settings.password_hash, body.current):
+        await auth.failed_login_delay()
+        raise HTTPException(400, "Aktuelles Passwort ist falsch.")
+    if len(body.new) < auth.MIN_PASSWORD_LENGTH:
+        raise HTTPException(400, f"Das neue Passwort muss mindestens {auth.MIN_PASSWORD_LENGTH} Zeichen haben.")
+    await ctx.settings.update({"password_hash": auth.hash_password(body.new)})
+    await ctx.db.delete_sessions_except(request.state.session)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Alt-Daten: location "Verpackt" → verpackt=true, ohne Nummer
+# ---------------------------------------------------------------------------
+
+def _legacy_candidates(spools: list[dict]) -> list[dict]:
+    return [s for s in spools if not s.get("archived") and (s.get("location") or "").strip().lower() == "verpackt"]
+
+
+@router.get("/legacy")
+async def legacy_preview(request: Request):
+    spools = await _run(ctx_of(request).spoolman.list_spools(allow_archived=True))
+    return {"spools": [logic.summarize(s) for s in _legacy_candidates(spools)]}
+
+
+@router.post("/legacy/migrate")
+async def legacy_migrate(request: Request, body: ConfirmBody):
+    if not body.confirm:
+        raise HTTPException(400, "Übernahme muss bestätigt werden.")
+    ctx = ctx_of(request)
+    spools = await _run(ctx.spoolman.list_spools(allow_archived=True))
+    done = []
+    for spool in _legacy_candidates(spools):
+        await _run(ctx.spoolman.update_spool(spool["id"], extra={logic.VERPACKT_KEY: True},
+                                             fields={"location": ""}, current=spool))
+        done.append(spool["id"])
+    log.info("Alt-Daten übernommen: %s Spulen", len(done))
+    return {"migrated": done}
+
+
+# ---------------------------------------------------------------------------
+# KI-Import
+# ---------------------------------------------------------------------------
+
+@router.post("/import/analyze")
+async def import_analyze(request: Request, files: list[UploadFile] = File(default=[]), text: str = Form(default="")):
+    ctx = ctx_of(request)
+    if len(files) > 10:
+        raise HTTPException(400, "Maximal 10 Dateien auf einmal.")
+    payload = []
+    for upload in files:
+        data = await upload.read()
+        if not data:
+            continue
+        payload.append((upload.filename or "datei", upload.content_type or "", data))
+    try:
+        result = await importer.analyze(api_key=ctx.settings.get("openrouter_api_key"),
+                                        model=ctx.settings.openrouter_model, files=payload, text=text)
+        proposals = await importer.propose(result, ctx.spoolman)
+    except importer.ImportError_ as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except SpoolmanError as exc:
+        raise spoolman_error(exc) from exc
+    return {"proposals": proposals, "currency": result.currency, "notes": result.notes}
+
+
+@router.post("/import/match")
+async def import_match(request: Request, item: importer.ImportItem):
+    ctx = ctx_of(request)
+    filaments = await _run(ctx.spoolman.list_filaments())
+    try:
+        externals = await ctx.spoolman.external_filaments()
+    except SpoolmanError:
+        externals = []
+    data = item.model_dump()
+    return {"item": data, **importer.match_item(data, filaments, externals)}
+
+
+class CommitBody(BaseModel):
+    confirm: bool = False
+    positions: list[importer.CommitPosition]
+
+
+@router.post("/import/commit")
+async def import_commit(request: Request, body: CommitBody):
+    if not body.confirm:
+        raise HTTPException(400, "Anlegen muss bestätigt werden.")
+    if not body.positions:
+        raise HTTPException(400, "Keine Positionen ausgewählt.")
+    ctx = ctx_of(request)
+    try:
+        spools = await importer.commit(body.positions, ctx.spoolman)
+    except importer.ImportError_ as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except SpoolmanError as exc:
+        raise spoolman_error(exc) from exc
+    log.info("KI-Import: %s Spulen angelegt", len(spools))
+    return {"spools": [logic.summarize(s) for s in spools]}

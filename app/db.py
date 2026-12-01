@@ -1,0 +1,200 @@
+"""SQLite-Speicher: Settings, Sessions, Verlauf und letzter bekannter Spulenstand."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+import aiosqlite
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    created    REAL NOT NULL,
+    last_seen  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS history (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts        REAL NOT NULL,
+    kind      TEXT NOT NULL,          -- spool | scale | spoolman
+    action    TEXT NOT NULL,          -- added | updated | deleted | resync | tag_read | tag_write_ok | ...
+    spool_id  INTEGER,
+    number    TEXT,
+    label     TEXT,
+    source    TEXT NOT NULL,          -- scale | tool | other | system
+    diff      TEXT,
+    message   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_history_ts ON history(ts);
+CREATE INDEX IF NOT EXISTS idx_history_spool ON history(spool_id, ts);
+CREATE TABLE IF NOT EXISTS spool_snapshot (
+    spool_id INTEGER PRIMARY KEY,
+    data     TEXT NOT NULL
+);
+"""
+
+
+class Database:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._conn: aiosqlite.Connection | None = None
+        self._lock = asyncio.Lock()
+
+    async def connect(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = await aiosqlite.connect(self.path)
+        self._conn.row_factory = aiosqlite.Row
+        await self._conn.execute("PRAGMA journal_mode=WAL")
+        await self._conn.executescript(SCHEMA)
+        await self._conn.commit()
+
+    async def close(self) -> None:
+        if self._conn:
+            await self._conn.close()
+            self._conn = None
+
+    @property
+    def conn(self) -> aiosqlite.Connection:
+        assert self._conn is not None, "Datenbank nicht verbunden"
+        return self._conn
+
+    async def execute(self, sql: str, params: tuple | list = ()) -> int:
+        async with self._lock:
+            cur = await self.conn.execute(sql, params)
+            await self.conn.commit()
+            return cur.lastrowid or cur.rowcount
+
+    async def executemany(self, sql: str, rows: list[tuple]) -> None:
+        async with self._lock:
+            await self.conn.executemany(sql, rows)
+            await self.conn.commit()
+
+    async def fetchall(self, sql: str, params: tuple | list = ()) -> list[dict]:
+        async with self.conn.execute(sql, params) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
+    async def fetchone(self, sql: str, params: tuple | list = ()) -> dict | None:
+        async with self.conn.execute(sql, params) as cur:
+            row = await cur.fetchone()
+            return dict(row) if row else None
+
+    # --- Settings ---------------------------------------------------------
+    async def all_settings(self) -> dict[str, str]:
+        rows = await self.fetchall("SELECT key, value FROM settings")
+        return {r["key"]: r["value"] for r in rows if r["value"] is not None}
+
+    async def set_setting(self, key: str, value: str | None) -> None:
+        if value is None:
+            await self.execute("DELETE FROM settings WHERE key = ?", (key,))
+        else:
+            await self.execute(
+                "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+
+    # --- Sessions ---------------------------------------------------------
+    async def add_session(self, token_hash: str) -> None:
+        now = time.time()
+        await self.execute("INSERT INTO sessions(token_hash, created, last_seen) VALUES(?, ?, ?)", (token_hash, now, now))
+
+    async def get_session(self, token_hash: str) -> dict | None:
+        return await self.fetchone("SELECT * FROM sessions WHERE token_hash = ?", (token_hash,))
+
+    async def touch_session(self, token_hash: str) -> None:
+        await self.execute("UPDATE sessions SET last_seen = ? WHERE token_hash = ?", (time.time(), token_hash))
+
+    async def delete_session(self, token_hash: str) -> None:
+        await self.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+
+    async def delete_sessions_except(self, token_hash: str | None) -> None:
+        await self.execute("DELETE FROM sessions WHERE token_hash != ?", (token_hash or "",))
+
+    async def prune_sessions(self, max_age: float) -> None:
+        await self.execute("DELETE FROM sessions WHERE last_seen < ?", (time.time() - max_age,))
+
+    # --- Snapshots ----------------------------------------------------------
+    async def load_snapshots(self) -> dict[int, dict]:
+        rows = await self.fetchall("SELECT spool_id, data FROM spool_snapshot")
+        return {r["spool_id"]: json.loads(r["data"]) for r in rows}
+
+    async def save_snapshot(self, spool_id: int, data: dict | None) -> None:
+        if data is None:
+            await self.execute("DELETE FROM spool_snapshot WHERE spool_id = ?", (spool_id,))
+        else:
+            await self.execute(
+                "INSERT INTO spool_snapshot(spool_id, data) VALUES(?, ?) "
+                "ON CONFLICT(spool_id) DO UPDATE SET data = excluded.data",
+                (spool_id, json.dumps(data)),
+            )
+
+    async def replace_snapshots(self, spools: dict[int, dict]) -> None:
+        async with self._lock:
+            await self.conn.execute("DELETE FROM spool_snapshot")
+            await self.conn.executemany(
+                "INSERT INTO spool_snapshot(spool_id, data) VALUES(?, ?)",
+                [(sid, json.dumps(data)) for sid, data in spools.items()],
+            )
+            await self.conn.commit()
+
+    # --- History ------------------------------------------------------------
+    async def add_history(self, *, kind: str, action: str, source: str, spool_id: int | None = None,
+                          number: str | None = None, label: str | None = None, diff: dict | None = None,
+                          message: str | None = None, ts: float | None = None) -> dict:
+        entry = {
+            "ts": ts or time.time(),
+            "kind": kind,
+            "action": action,
+            "spool_id": spool_id,
+            "number": number,
+            "label": label,
+            "source": source,
+            "diff": diff,
+            "message": message,
+        }
+        entry["id"] = await self.execute(
+            "INSERT INTO history(ts, kind, action, spool_id, number, label, source, diff, message) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (entry["ts"], kind, action, spool_id, number, label, source,
+             json.dumps(diff) if diff is not None else None, message),
+        )
+        return entry
+
+    async def query_history(self, *, spool_id: int | None = None, source: str | None = None,
+                            kind: str | None = None, since: float | None = None, until: float | None = None,
+                            number: str | None = None, limit: int = 100, offset: int = 0) -> list[dict]:
+        where, params = [], []
+        if spool_id is not None:
+            where.append("spool_id = ?")
+            params.append(spool_id)
+        if number:
+            where.append("number = ?")
+            params.append(number)
+        if source:
+            where.append("source = ?")
+            params.append(source)
+        if kind:
+            where.append("kind = ?")
+            params.append(kind)
+        if since is not None:
+            where.append("ts >= ?")
+            params.append(since)
+        if until is not None:
+            where.append("ts <= ?")
+            params.append(until)
+        sql = "SELECT * FROM history"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?"
+        params += [max(1, min(limit, 500)), max(0, offset)]
+        rows = await self.fetchall(sql, params)
+        for row in rows:
+            row["diff"] = json.loads(row["diff"]) if row["diff"] else None
+        return rows
+
+    async def clear_history(self) -> None:
+        await self.execute("DELETE FROM history")

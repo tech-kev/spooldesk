@@ -1,0 +1,313 @@
+import json
+
+import httpx
+import pytest
+
+from app import importer, logic
+from app.main import build_context, create_app
+from app.spoolman import SpoolmanClient
+from tests.fakes import FakeSpoolman
+
+
+@pytest.fixture
+async def app_env(tmp_path):
+    fake = FakeSpoolman()
+    holder = {}
+
+    async def factory():
+        client = SpoolmanClient(lambda: "http://spoolman.test", transport=fake.transport())
+        ctx = await build_context(tmp_path / "app.db", start_services=False, spoolman=client)
+        await client.ensure_verpackt_field()
+        holder["ctx"] = ctx
+        return ctx
+
+    app = create_app(factory)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+            yield http, fake, holder["ctx"]
+
+
+async def setup_login(http):
+    r = await http.post("/setup", data={"password": "geheim123", "password2": "geheim123"})
+    assert r.status_code == 303
+    return r
+
+
+async def test_setup_then_login_flow(app_env):
+    http, fake, ctx = app_env
+    r = await http.get("/")
+    assert r.status_code == 303 and r.headers["location"] == "/setup"
+    assert (await http.get("/api/spools")).status_code == 401
+
+    r = await http.post("/setup", data={"password": "kurz", "password2": "kurz"})
+    assert "mindestens 8" in r.text
+    r = await setup_login(http)
+    cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie and "max-age=" in cookie
+    assert ctx.settings.password_hash.startswith("$argon2")
+
+    assert (await http.get("/")).status_code == 200
+    # Setup ist danach gesperrt
+    r = await http.post("/setup", data={"password": "andersalt1", "password2": "andersalt1"})
+    assert r.headers["location"] == "/login"
+
+    await http.post("/logout")
+    http.cookies.clear()
+    assert (await http.get("/api/status")).status_code == 401
+    r = await http.post("/login", data={"password": "falsch!!"})
+    assert "Falsches Passwort" in r.text
+    r = await http.post("/login", data={"password": "geheim123"})
+    assert r.status_code == 303
+    assert (await http.get("/api/status")).status_code == 200
+
+
+async def test_all_pages_and_api_protected(app_env):
+    http, _, _ = app_env
+    await setup_login(http)
+    http.cookies.clear()
+    for path in ("/", "/spulen", "/beschriften", "/import", "/verlauf", "/einstellungen"):
+        r = await http.get(path)
+        assert r.status_code == 303 and r.headers["location"] == "/login", path
+    for path in ("/api/spools", "/api/settings", "/api/history", "/api/events"):
+        assert (await http.get(path)).status_code == 401, path
+    assert (await http.get("/healthz")).status_code == 200
+    assert (await http.get("/static/favicon.svg")).status_code == 200
+
+
+async def test_pages_render(app_env):
+    http, _, _ = app_env
+    await setup_login(http)
+    for path in ("/", "/spulen", "/beschriften", "/import", "/verlauf", "/einstellungen"):
+        r = await http.get(path)
+        assert r.status_code == 200 and "SpoolDesk" in r.text, path
+
+
+async def test_secrets_never_returned(app_env):
+    http, _, ctx = app_env
+    await setup_login(http)
+    r = await http.post("/api/settings/secret", json={"key": "openrouter_api_key", "value": "sk-or-supersecret"})
+    assert r.status_code == 200
+    assert "supersecret" not in r.text
+    assert r.json()["secrets"]["openrouter_api_key"] is True
+    r = await http.get("/api/settings")
+    assert "supersecret" not in r.text and "password_hash" not in r.text and "argon2" not in r.text
+    assert ctx.settings.get("openrouter_api_key") == "sk-or-supersecret"
+    r = await http.post("/api/settings/secret", json={"key": "openrouter_api_key", "value": None})
+    assert r.json()["secrets"]["openrouter_api_key"] is False
+    assert (await http.post("/api/settings/secret", json={"key": "password_hash", "value": "x"})).status_code == 400
+
+
+async def test_settings_are_normalized(app_env):
+    http, _, ctx = app_env
+    await setup_login(http)
+    r = await http.put("/api/settings", json={"spoolman_url": "192.168.0.198:7912/api/v1/", "scale_ip": "http://10.0.0.5/"})
+    data = r.json()
+    assert data["spoolman_url"] == "http://192.168.0.198:7912"
+    assert data["scale_ip"] == "10.0.0.5"
+
+
+async def test_spools_list_and_number_flow(app_env):
+    http, fake, _ = app_env
+    await setup_login(http)
+    a = fake.add_spool(location="1", extra={"verpackt": "false"})
+    b = fake.add_spool(location="3", extra={"verpackt": "true", "nfc_id": json.dumps("4:old")})
+    new = fake.add_spool(extra={"verpackt": "true"})
+    r = (await http.get("/api/spools")).json()
+    assert r["next_number"] == 2
+    assert r["counts"] == {"unbeschriftet": 1, "verpackt": 1, "im_einsatz": 1, "leer": 0}
+    assert [s["id"] for s in (await http.get("/api/spools?state=unbeschriftet")).json()["spools"]] == [new["id"]]
+
+    # Konflikt: Nummer 3 ist belegt
+    r = await http.post(f"/api/spools/{new['id']}/number", json={"number": 3, "packed": True})
+    assert r.status_code == 409 and r.json()["conflict"]["id"] == b["id"]
+    assert "location" not in fake.spools[new["id"]]
+
+    # Mit Bestätigung: alte Spule archivieren, nfc_id leeren, Nummer übernehmen
+    r = await http.post(f"/api/spools/{new['id']}/number", json={"number": 3, "packed": True, "archive_conflict": True})
+    assert r.status_code == 200
+    assert fake.spools[b["id"]]["archived"] is True
+    assert logic.nfc_id(fake.spools[b["id"]]) == ""
+    assert fake.spools[new["id"]]["location"] == "3"
+    assert fake.spools[new["id"]]["extra"]["verpackt"] == "true"
+    assert (await http.get("/api/next-number")).json()["next_number"] == 2
+
+    # Auspacken
+    r = await http.post(f"/api/spools/{new['id']}/unpack")
+    assert r.json()["spool"]["state"] == "im_einsatz"
+
+    # Archivieren nur mit Bestätigung
+    assert (await http.post(f"/api/spools/{a['id']}/archive", json={})).status_code == 400
+    r = await http.post(f"/api/spools/{a['id']}/archive", json={"confirm": True})
+    assert r.json()["spool"]["state"] == "leer"
+    assert (await http.get("/api/next-number")).json()["next_number"] == 1
+
+    # Suche
+    found = (await http.get("/api/spools?q=3")).json()["spools"]
+    assert [s["id"] for s in found] == [new["id"]]
+
+
+async def test_write_tag_offline_returns_409(app_env):
+    http, fake, _ = app_env
+    await setup_login(http)
+    s = fake.add_spool(location="1")
+    r = await http.post(f"/api/spools/{s['id']}/write-tag", json={})
+    assert r.status_code == 409 and "offline" in r.json()["detail"]
+
+
+async def test_legacy_migration(app_env):
+    http, fake, _ = app_env
+    await setup_login(http)
+    s = fake.add_spool(location="Verpackt")
+    assert len((await http.get("/api/legacy")).json()["spools"]) == 1
+    assert (await http.post("/api/legacy/migrate", json={})).status_code == 400
+    r = await http.post("/api/legacy/migrate", json={"confirm": True})
+    assert r.json()["migrated"] == [s["id"]]
+    assert fake.spools[s["id"]]["location"] == ""
+    assert fake.spools[s["id"]]["extra"]["verpackt"] == "true"
+
+
+async def test_password_change(app_env):
+    http, _, _ = app_env
+    await setup_login(http)
+    r = await http.post("/api/settings/password", json={"current": "falsch", "new": "neuespasswort"})
+    assert r.status_code == 400
+    r = await http.post("/api/settings/password", json={"current": "geheim123", "new": "neuespasswort"})
+    assert r.status_code == 200
+    assert (await http.get("/api/status")).status_code == 200  # aktuelle Session bleibt
+
+
+async def test_history_clear_requires_confirm(app_env):
+    http, _, ctx = app_env
+    await setup_login(http)
+    await ctx.db.add_history(kind="scale", action="connected", source="system")
+    assert (await http.post("/api/history/clear", json={})).status_code == 400
+    assert len((await http.get("/api/history")).json()["entries"]) == 1
+    await http.post("/api/history/clear", json={"confirm": True})
+    assert (await http.get("/api/history")).json()["entries"] == []
+
+
+# --- KI-Import -------------------------------------------------------------------
+
+BAMBU_EXT = [
+    {"id": "bambulab_pla_jadewhite_1000_175_n", "manufacturer": "Bambu Lab", "name": "Jade White", "material": "PLA",
+     "density": 1.26, "weight": 1000.0, "spool_weight": 250.0, "diameter": 1.75, "color_hex": "FFFFFF",
+     "extruder_temp": 220, "bed_temp": 35},
+    {"id": "bambulab_pla_matteivorywhite_1000_175_n", "manufacturer": "Bambu Lab", "name": "Matte Ivory White",
+     "material": "PLA", "density": 1.32, "weight": 1000.0, "spool_weight": 250.0, "diameter": 1.75,
+     "color_hex": "FFFFF6", "extruder_temp": 220, "bed_temp": 35},
+    {"id": "bambulab_petg_hfblack_1000_175_n", "manufacturer": "Bambu Lab", "name": "HF Black", "material": "PETG",
+     "density": 1.25, "weight": 1000.0, "spool_weight": 250.0, "diameter": 1.75, "color_hex": "000000"},
+]
+
+
+def test_matching_order_existing_then_db_then_new():
+    filaments = [{"id": 7, "name": "Jade White", "material": "PLA", "vendor": {"name": "Bambu Lab"},
+                  "external_id": "bambulab_pla_jadewhite_1000_175_n", "weight": 1000, "color_hex": "FFFFFF"}]
+    item = {"vendor": "Bambu Lab", "material": "PLA", "product_line": "Basic", "color_name": "Jade White",
+            "quantity": 2, "weight_g": 1000}
+    c = importer.match_item(item, filaments, BAMBU_EXT)["choice"]
+    assert c["kind"] == "existing" and c["filament_id"] == 7  # nicht erneut aus SpoolmanDB
+    matte = {"vendor": "Bambu Lab", "material": "PLA Matte", "product_line": "Matte", "color_name": "Ivory White",
+             "quantity": 1, "weight_g": 1000}
+    m = importer.match_item(matte, filaments, BAMBU_EXT)["choice"]
+    assert m["kind"] == "spoolmandb" and m["external_id"] == "bambulab_pla_matteivorywhite_1000_175_n"
+    assert m["color_hex"] == "FFFFF6"
+    unknown = {"vendor": "Bambu Lab", "material": "PLA", "product_line": "Galaxy", "color_name": "Purple Haze",
+               "quantity": 1, "weight_g": 1000}
+    n = importer.match_item(unknown, filaments, BAMBU_EXT)["choice"]
+    assert n["kind"] == "new" and n["color_hex"] is None and n["name"] == "Galaxy Purple Haze"
+
+
+def test_matching_prefers_product_line_over_plain_color():
+    ext = BAMBU_EXT + [
+        {"id": "bambulab_pla_gold_1000_175_n", "manufacturer": "Bambu Lab", "name": "Gold", "material": "PLA",
+         "density": 1.26, "weight": 1000.0, "diameter": 1.75, "color_hex": "E4BD68"},
+        {"id": "bambulab_pla_silk+gold_1000_175_n", "manufacturer": "Bambu Lab", "name": "Silk+ Gold",
+         "material": "PLA", "density": 1.32, "weight": 1000.0, "diameter": 1.75, "color_hex": "F4A925"},
+    ]
+    silk = {"vendor": "Bambu Lab", "material": "PLA", "product_line": "Silk+", "color_name": "Gold",
+            "quantity": 1, "weight_g": 1000}
+    assert importer.match_item(silk, [], ext)["choice"]["external_id"] == "bambulab_pla_silk+gold_1000_175_n"
+    basic = dict(silk, product_line="Basic")
+    assert importer.match_item(basic, [], ext)["choice"]["external_id"] == "bambulab_pla_gold_1000_175_n"
+
+
+def test_matching_petg_hf():
+    item = {"vendor": "Bambu Lab", "material": "PETG", "product_line": "HF", "color_name": "Black",
+            "quantity": 1, "weight_g": 1000}
+    c = importer.match_item(item, [], BAMBU_EXT)["choice"]
+    assert c["kind"] == "spoolmandb" and c["external_id"] == "bambulab_petg_hfblack_1000_175_n"
+
+
+async def test_commit_creates_no_duplicate_filaments(app_env):
+    http, fake, _ = app_env
+    await setup_login(http)
+    fake.external = BAMBU_EXT
+    ext_id = "bambulab_pla_matteivorywhite_1000_175_n"
+    positions = [
+        {"kind": "spoolmandb", "external_id": ext_id, "quantity": 2, "price": 13.74},
+        {"kind": "spoolmandb", "external_id": ext_id, "quantity": 1, "price": 13.74},  # gleiche Farbe, 2. Zeile
+        {"kind": "new", "vendor": "Bambu Lab", "material": "PLA", "name": "Galaxy Purple", "quantity": 1, "weight": 1000},
+    ]
+    assert (await http.post("/api/import/commit", json={"positions": positions})).status_code == 400
+    r = await http.post("/api/import/commit", json={"confirm": True, "positions": positions})
+    assert r.status_code == 200, r.text
+    spools = r.json()["spools"]
+    assert len(spools) == 4
+    assert all(s["state"] == "unbeschriftet" and s["packed"] for s in spools)
+    assert len(fake.filaments) == 2
+    from_db = next(f for f in fake.filaments.values() if f.get("external_id") == ext_id)
+    assert from_db["color_hex"] == "FFFFF6" and from_db["spool_weight"] == 250.0
+    assert from_db["vendor"]["id"] == 1  # vorhandener Vendor wiederverwendet
+    new_f = next(f for f in fake.filaments.values() if f["name"] == "Galaxy Purple")
+    assert "color_hex" not in new_f  # Farbe nie geschätzt
+    spool_posts = [b for m, p, b in fake.requests if m == "POST" and p == "/spool"]
+    assert all("spool_weight" not in b and "location" not in b for b in spool_posts)
+    assert spool_posts[0]["price"] == 13.74
+
+    # Zweiter Import derselben Farbe nutzt das nun vorhandene Filament
+    r = await http.post("/api/import/commit", json={"confirm": True, "positions": positions[:1]})
+    assert len(fake.filaments) == 2
+
+
+def _openrouter_transport(responses):
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        content = responses[len(calls) - 1]
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    return httpx.MockTransport(handler), calls
+
+
+async def test_analyze_retries_once_on_invalid_json():
+    valid = json.dumps({"items": [{"vendor": "Bambu Lab", "material": "PLA", "product_line": "Basic",
+                                   "color_name": "Jade White", "quantity": 2, "weight_g": 1000, "price": 13.74,
+                                   "article_number": "10100", "is_refill": True}], "currency": "EUR", "notes": None})
+    transport, calls = _openrouter_transport(["das ist kein json", valid])
+    result = await importer.analyze(api_key="k", model="m", files=[("r.pdf", "application/pdf", b"%PDF-1.4")],
+                                    text="", transport=transport)
+    assert len(calls) == 2
+    assert result.items[0].quantity == 2
+    first = calls[0]
+    parts = first["messages"][1]["content"]
+    assert parts[1]["type"] == "file" and parts[1]["file"]["file_data"].startswith("data:application/pdf;base64,")
+    assert first["response_format"]["type"] == "json_schema"
+    assert "ungültig" in calls[1]["messages"][-1]["content"]
+
+
+async def test_analyze_fails_after_second_invalid():
+    transport, calls = _openrouter_transport(['{"items": [{"vendor": ""}]}', "nope"])
+    with pytest.raises(importer.ImportError_):
+        await importer.analyze(api_key="k", model="m", files=[], text="3x PLA", transport=transport)
+    assert len(calls) == 2
+
+
+def test_build_content_image_and_text():
+    parts = importer.build_content([("a.jpg", "image/jpeg", b"\xff\xd8")], "Hallo")
+    assert parts[0]["type"] == "text" and "Hallo" in parts[0]["text"]
+    assert parts[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    with pytest.raises(importer.ImportError_):
+        importer.build_content([("x.zip", "application/zip", b"PK")], "")

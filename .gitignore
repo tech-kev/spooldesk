@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.pytest-data/
+data/
+logs/
+.env
+app/static/css/app.css
+.devdata/

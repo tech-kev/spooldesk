@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@source "../../templates";
+@source "../js";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-card: var(--card);
+  --color-card2: var(--card2);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+:root {
+  --bg: #f4f4f5;
+  --card: #ffffff;
+  --card2: #f4f4f5;
+  --line: #e4e4e7;
+  --fg: #18181b;
+  --muted: #71717a;
+  --accent: #7c3aed;
+  --accent-fg: #ffffff;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #09090b;
+  --card: #18181b;
+  --card2: #27272a;
+  --line: #2e2e33;
+  --fg: #fafafa;
+  --muted: #a1a1aa;
+  --accent: #8b5cf6;
+  --accent-fg: #ffffff;
+  color-scheme: dark;
+}
+
+[x-cloak] { display: none !important; }
+
+html { -webkit-tap-highlight-color: transparent; }
+body { overscroll-behavior-y: none; }
+
+@layer components {
+  .card { @apply rounded-2xl border border-line bg-card; }
+  .btn {
+    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 text-[15px] font-semibold
+      transition select-none active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-sm { @apply min-h-10 rounded-lg px-3 text-sm; }
+  .btn-primary { @apply bg-accent text-accent-fg hover:brightness-110; }
+  .btn-secondary { @apply border border-line bg-card2 text-fg hover:brightness-95 dark:hover:brightness-125; }
+  .btn-ghost { @apply text-fg hover:bg-card2; }
+  .btn-danger { @apply bg-rose-600 text-white hover:bg-rose-500; }
+  .btn-success { @apply bg-emerald-600 text-white hover:bg-emerald-500; }
+  .input {
+    @apply block min-h-12 w-full rounded-xl border border-line bg-card2 px-4 text-base text-fg
+      placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent/30 focus:outline-none;
+  }
+  .label { @apply mb-1.5 block text-sm font-medium text-muted; }
+  .badge { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap; }
+  .chip {
+    @apply inline-flex min-h-10 items-center gap-1.5 rounded-full border border-line bg-card px-4 text-sm font-medium
+      whitespace-nowrap text-muted transition;
+  }
+  .chip-active { @apply border-accent bg-accent/15 text-fg; }
+  .state-unbeschriftet { @apply bg-amber-500/15 text-amber-600 dark:text-amber-400; }
+  .state-verpackt { @apply bg-sky-500/15 text-sky-600 dark:text-sky-400; }
+  .state-im_einsatz { @apply bg-emerald-500/15 text-emerald-600 dark:text-emerald-400; }
+  .state-leer { @apply bg-zinc-500/15 text-zinc-500 dark:text-zinc-400; }
+  .src-scale { @apply bg-violet-500/15 text-violet-600 dark:text-violet-300; }
+  .src-tool { @apply bg-sky-500/15 text-sky-600 dark:text-sky-300; }
+  .src-other { @apply bg-zinc-500/15 text-zinc-600 dark:text-zinc-300; }
+  .src-system { @apply bg-zinc-500/10 text-muted; }
+  .swatch { @apply relative shrink-0 overflow-hidden border border-black/10 dark:border-white/10; }
+  .dot { @apply inline-block size-2.5 rounded-full; }
+  .sheet-backdrop { @apply fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]; }
+  .sheet {
+    @apply fixed inset-x-0 bottom-0 z-50 mx-auto max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border
+      border-line bg-card p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl
+      sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2 sm:rounded-3xl;
+  }
+  .toggle { @apply relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full bg-card2 border border-line transition; }
+  .toggle-on { @apply bg-accent border-accent; }
+  .toggle-knob { @apply inline-block size-5 translate-x-1 rounded-full bg-white shadow transition; }
+  .toggle-on .toggle-knob { @apply translate-x-6; }
+}
+
+.checker {
+  background-image: linear-gradient(45deg, rgba(128,128,128,.25) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(128,128,128,.25) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(128,128,128,.25) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(128,128,128,.25) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+@keyframes pulse-ring {
+  0% { transform: scale(.9); opacity: .7; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+.pulse-ring::before {
+  content: ""; position: absolute; inset: 0; border-radius: 9999px; background: currentColor;
+  animation: pulse-ring 1.6s cubic-bezier(.2,.6,.4,1) infinite;
+}

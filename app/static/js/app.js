@@ -1,0 +1,727 @@
+/* SpoolDesk – globale Helfer, Alpine-Stores und Seiten-Komponenten */
+"use strict";
+
+// ------------------------------------------------------------------ Helfer
+async function api(method, url, body, { raw = false } = {}) {
+  const opts = { method, headers: {}, credentials: "same-origin" };
+  if (body instanceof FormData) {
+    opts.body = body;
+  } else if (body !== undefined) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(url, opts);
+  if (res.status === 401) {
+    window.location.href = "/login";
+    throw new Error("Nicht angemeldet");
+  }
+  let data = null;
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (raw) return { status: res.status, ok: res.ok, data };
+  if (!res.ok) {
+    let msg = data && data.detail;
+    if (Array.isArray(msg)) msg = msg.map((d) => d.msg).join(", ");
+    throw new Error(msg || `Fehler ${res.status}`);
+  }
+  return data;
+}
+
+function swatch(s) {
+  if (!s) return "";
+  const colors = (s.color_hexes && s.color_hexes.length > 1) ? s.color_hexes : null;
+  if (colors) return `background: linear-gradient(135deg, ${colors.map((c) => "#" + c).join(", ")})`;
+  if (s.color_hex) return `background: #${s.color_hex}`;
+  return "background: repeating-linear-gradient(45deg, #52525b33 0 8px, transparent 8px 16px)";
+}
+
+function spoolTitle(s) {
+  if (!s) return "";
+  const name = s.name || "";
+  const material = s.material || "";
+  // Name enthält das Material schon ("PLA Pure Baby Blue") → nicht doppelt anzeigen
+  if (material && name.toLowerCase().startsWith(material.toLowerCase())) return name;
+  return [material, name].filter(Boolean).join(" ") || `Spule ${s.id}`;
+}
+
+function fmtWeight(w) {
+  if (w === null || w === undefined) return "–";
+  return `${Math.round(w).toLocaleString("de-DE")} g`;
+}
+function fmtPrice(p) {
+  if (p === null || p === undefined || p === "") return "–";
+  return Number(p).toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+}
+function toDate(v) {
+  if (v === null || v === undefined) return null;
+  return typeof v === "number" ? new Date(v * 1000) : new Date(v);
+}
+function fmtDate(v) {
+  const d = toDate(v);
+  return d ? d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" }) : "–";
+}
+function fmtDateTime(v) {
+  const d = toDate(v);
+  return d ? d.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "–";
+}
+function fmtTime(v) {
+  const d = toDate(v);
+  return d ? d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+}
+function fmtDay(v) {
+  const d = toDate(v);
+  if (!d) return "";
+  const today = new Date(); const y = new Date(); y.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Heute";
+  if (d.toDateString() === y.toDateString()) return "Gestern";
+  return d.toLocaleDateString("de-DE", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+}
+
+const SOURCE_LABELS = { scale: "Waage", tool: "Tool", other: "Andere", system: "System" };
+function sourceLabel(s) { return SOURCE_LABELS[s] || s; }
+function sourceDot(s) {
+  return { scale: "bg-violet-500", tool: "bg-sky-500", other: "bg-zinc-400", system: "bg-zinc-600" }[s] || "bg-zinc-400";
+}
+
+const ACTION_LABELS = {
+  added: "Spule angelegt", updated: "Spule geändert", deleted: "Spule gelöscht",
+  tag_read: "Tag gelesen", tag_write_ok: "Tag geschrieben", tag_write_failed: "Tag schreiben fehlgeschlagen",
+  connected: "Verbunden", disconnected: "Verbindung weg", field_created: "Extra-Feld angelegt",
+};
+function historyTitle(e) {
+  if (e.kind === "spool") {
+    const base = ACTION_LABELS[e.action] || e.action;
+    return e.message ? `${base} – ${e.message}` : base;
+  }
+  const who = e.kind === "scale" ? "Waage" : "Spoolman";
+  if (e.action === "connected" || e.action === "disconnected") return e.message || `${who}: ${ACTION_LABELS[e.action]}`;
+  return e.message || ACTION_LABELS[e.action] || e.action;
+}
+
+const FIELD_LABELS = { remaining_weight: "Restgewicht", location: "Nummer", verpackt: "Verpackt", archived: "Archiviert", nfc_id: "NFC-Tag" };
+const OTHER_LABELS = { comment: "Kommentar", price: "Preis", lot_nr: "Charge", initial_weight: "Startgewicht", spool_weight: "Leergewicht", filament: "Filament" };
+function fmtVal(field, v) {
+  if (v === null || v === undefined || v === "") return "–";
+  if (field === "remaining_weight") return fmtWeight(v);
+  if (typeof v === "boolean") return v ? "ja" : "nein";
+  return String(v);
+}
+function diffLines(e) {
+  if (!e.diff) return [];
+  const lines = [];
+  for (const [field, [a, b]] of Object.entries(e.diff.fields || {})) {
+    if (e.action === "added") { if (b !== null && b !== "" && b !== false) lines.push(`${FIELD_LABELS[field] || field}: ${fmtVal(field, b)}`); continue; }
+    let line = `${FIELD_LABELS[field] || field}: ${fmtVal(field, a)} → ${fmtVal(field, b)}`;
+    if (field === "remaining_weight" && typeof a === "number" && typeof b === "number") {
+      const d = Math.round(b - a);
+      line += ` (${d > 0 ? "+" : ""}${d} g)`;
+    }
+    lines.push(line);
+  }
+  if ((e.diff.other || []).length) lines.push("Außerdem: " + e.diff.other.map((o) => OTHER_LABELS[o] || o).join(", "));
+  return lines;
+}
+
+function toast(message, type = "info") {
+  if (window.Alpine) Alpine.store("toast").show(message, type);
+}
+
+// Aktionen, die von mehreren Seiten aus genutzt werden
+const actions = {
+  async unpack(s) {
+    const ok = await Alpine.store("confirm").ask({
+      title: `Spule ${s.number ? "#" + s.number : ""} auspacken?`,
+      message: `${spoolTitle(s)} (${s.vendor}) wird als „Im Einsatz“ markiert.`,
+      confirmText: "Auspacken",
+    });
+    if (!ok) return null;
+    try {
+      const r = await api("POST", `/api/spools/${s.id}/unpack`);
+      toast(`Spule ${s.number ? "#" + s.number : ""} ausgepackt`, "success");
+      window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.spool }));
+      return r.spool;
+    } catch (e) { toast(e.message, "error"); return null; }
+  },
+  async archive(s) {
+    const ok = await Alpine.store("confirm").ask({
+      title: `Spule ${s.number ? "#" + s.number : ""} archivieren?`,
+      message: `${spoolTitle(s)} (${s.vendor}) gilt danach als leer.\nDie Nummer wird frei und die NFC-ID der Spule wird geleert, damit der Tag wiederverwendet werden kann.`,
+      confirmText: "Archivieren", danger: true,
+    });
+    if (!ok) return null;
+    try {
+      const r = await api("POST", `/api/spools/${s.id}/archive`, { confirm: true });
+      toast(`Spule archiviert – Nummer ${s.number || ""} ist frei`, "success");
+      window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.spool }));
+      Alpine.store("detail").close();
+      return r.spool;
+    } catch (e) { toast(e.message, "error"); return null; }
+  },
+  number(s, opts = {}) { return Alpine.store("numberDlg").show(s, opts); },
+  async writeTag(s, opts = {}) {
+    if (!Alpine.store("status").scale.online) {
+      toast("Waage ist offline – bitte einschalten und verbinden.", "warn");
+      return null;
+    }
+    return Alpine.store("writer").start(s, opts);
+  },
+  details(s) { Alpine.store("detail").show(s.id); },
+};
+
+// ------------------------------------------------------------------ Stores
+document.addEventListener("alpine:init", () => {
+  Alpine.store("ui", {
+    more: false,
+    dark: document.documentElement.classList.contains("dark"),
+    toggleTheme() {
+      this.dark = !this.dark;
+      document.documentElement.classList.toggle("dark", this.dark);
+      try { localStorage.setItem("theme", this.dark ? "dark" : "light"); } catch (e) {}
+    },
+  });
+
+  Alpine.store("toast", {
+    items: [], seq: 0,
+    show(message, type = "info", ms = 4500) {
+      const id = ++this.seq;
+      this.items.push({ id, message, type });
+      if (this.items.length > 4) this.items.shift();
+      setTimeout(() => this.dismiss(id), ms);
+    },
+    dismiss(id) { this.items = this.items.filter((t) => t.id !== id); },
+  });
+
+  Alpine.store("confirm", {
+    open: false, title: "", message: "", confirmText: "OK", cancelText: "Abbrechen", danger: false, _resolve: null,
+    ask({ title, message = "", confirmText = "OK", cancelText = "Abbrechen", danger = false }) {
+      if (this._resolve) this._resolve(false);
+      Object.assign(this, { title, message, confirmText, cancelText, danger, open: true });
+      return new Promise((resolve) => { this._resolve = resolve; });
+    },
+    answer(v) {
+      this.open = false;
+      if (this._resolve) { const r = this._resolve; this._resolve = null; r(v); }
+    },
+  });
+
+  Alpine.store("status", {
+    scale: { online: false, tag: { state: "none" }, ip: "" },
+    spoolman: { online: false },
+    sse: null,
+    init() { if (!document.body.dataset.auth) this.connect(); },
+    connect() {
+      if (this.sse) this.sse.close();
+      const es = new EventSource("/api/events");
+      this.sse = es;
+      es.addEventListener("scale_status", (ev) => {
+        const prev = this.scale;
+        this.scale = JSON.parse(ev.data);
+        window.dispatchEvent(new CustomEvent("scale-status", { detail: { prev, now: this.scale } }));
+      });
+      es.addEventListener("spoolman_status", (ev) => { this.spoolman = JSON.parse(ev.data); });
+      es.addEventListener("spool_changed", (ev) => window.dispatchEvent(new CustomEvent("spool-changed", { detail: JSON.parse(ev.data) })));
+      es.addEventListener("history", (ev) => window.dispatchEvent(new CustomEvent("history-entry", { detail: JSON.parse(ev.data) })));
+      es.addEventListener("write_progress", (ev) => Alpine.store("writer").progress(JSON.parse(ev.data)));
+      es.onerror = () => { /* Browser verbindet selbst neu (retry: 3000) */ };
+    },
+    async connectScale() {
+      if (this.scale.online) { toast(`Waage ist online (${this.scale.ip})`, "success"); return; }
+      toast("Verbinde mit der Waage …");
+      try {
+        const st = await api("POST", "/api/scale/connect");
+        this.scale = st;
+        toast(st.online ? "Waage verbunden" : "Waage nicht erreichbar – ist sie eingeschaltet?", st.online ? "success" : "warn");
+      } catch (e) { toast(e.message, "error"); }
+    },
+    async connectSpoolman() {
+      if (this.spoolman.online) { toast(`Spoolman ist online (v${this.spoolman.version})`, "success"); return; }
+      toast("Verbinde mit Spoolman …");
+      try {
+        const st = await api("POST", "/api/spoolman/reconnect");
+        this.spoolman = st;
+        toast(st.online ? "Spoolman verbunden" : `Spoolman nicht erreichbar: ${st.error || ""}`, st.online ? "success" : "warn");
+      } catch (e) { toast(e.message, "error"); }
+    },
+  });
+
+  Alpine.store("numberDlg", {
+    open: false, spool: null, number: null, suggested: null, packed: true, conflict: null, busy: false, _resolve: null,
+    async show(s, { packed } = {}) {
+      this.spool = s; this.conflict = null; this.busy = false;
+      this.packed = packed !== undefined ? packed : (s.has_packed_flag ? s.packed : true);
+      this.number = s.number; this.suggested = "…"; this.open = true;
+      try {
+        const r = await api("GET", "/api/next-number");
+        this.suggested = r.next_number;
+        if (!this.number) this.number = r.next_number;
+      } catch (e) { this.suggested = "?"; }
+      return new Promise((resolve) => { this._resolve = resolve; });
+    },
+    close(result = null) {
+      this.open = false;
+      if (this._resolve) { const r = this._resolve; this._resolve = null; r(result); }
+    },
+    async save(archiveConflict = false) {
+      if (!(this.number > 0)) return;
+      if (archiveConflict) {
+        const c = this.conflict;
+        const ok = await Alpine.store("confirm").ask({
+          title: `Spule #${c.number} archivieren?`,
+          message: `${spoolTitle(c)} (${c.vendor}, Spule #${c.id}) wird archiviert und ihre NFC-ID geleert.\nDanach bekommt die gewählte Spule die Nummer ${this.number}.`,
+          confirmText: "Archivieren & übernehmen", danger: true,
+        });
+        if (!ok) return;
+      }
+      this.busy = true;
+      try {
+        const r = await api("POST", `/api/spools/${this.spool.id}/number`, {
+          number: this.number, packed: this.packed, archive_conflict: archiveConflict,
+        }, { raw: true });
+        if (r.status === 409) { this.conflict = r.data.conflict; return; }
+        if (!r.ok) throw new Error((r.data && r.data.detail) || "Speichern fehlgeschlagen");
+        toast(`Nummer ${this.number} gespeichert`, "success");
+        window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.data.spool }));
+        this.close(r.data.spool);
+      } catch (e) { toast(e.message, "error"); } finally { this.busy = false; }
+    },
+  });
+
+  Alpine.store("writer", {
+    open: false, spool: null, phase: "start", message: "", countdown: 0, deadline: null, _timer: null,
+    headline() {
+      return {
+        start: "Sende an Waage …", waiting_tag: "Tag jetzt auflegen", written: "Tag geschrieben",
+        syncing: "Spoolman wird aktualisiert", done: "Fertig", error: "Fehlgeschlagen",
+      }[this.phase] || "";
+    },
+    async start(s, { packed } = {}) {
+      Object.assign(this, { open: true, spool: s, phase: "start", message: "Auftrag wird an FilaMan gesendet …", deadline: null });
+      this._tick();
+      try {
+        const body = packed !== undefined ? { packed } : {};
+        const r = await api("POST", `/api/spools/${s.id}/write-tag`, body);
+        this.phase = "done";
+        this.message = `UID ${r.nfc_id || "?"} ist jetzt mit Spule ${r.spool.number ? "#" + r.spool.number : r.spool.id} verknüpft.`;
+        window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.spool }));
+        return r.spool;
+      } catch (e) {
+        this.phase = "error"; this.message = e.message;
+        return null;
+      } finally {
+        this._stop();
+      }
+    },
+    progress(p) {
+      if (!this.open || !this.spool || p.spool_id !== this.spool.id) return;
+      if (["done", "error"].includes(this.phase)) return;
+      if (p.phase === "done" || p.phase === "error") return; // Ergebnis kommt über die HTTP-Antwort
+      this.phase = p.phase; this.message = p.message; this.deadline = p.deadline;
+    },
+    _tick() {
+      this._stop();
+      this._timer = setInterval(() => {
+        this.countdown = this.deadline ? Math.max(0, Math.ceil(this.deadline - Date.now() / 1000)) : 0;
+      }, 200);
+    },
+    _stop() { if (this._timer) clearInterval(this._timer); this._timer = null; },
+    close() { this.open = false; this._stop(); },
+  });
+
+  Alpine.store("detail", {
+    open: false, spool: null, history: [], id: null,
+    async show(id) {
+      this.open = true; this.id = id; this.spool = null; this.history = [];
+      await this.load();
+    },
+    async load() {
+      if (!this.id) return;
+      try {
+        const r = await api("GET", `/api/spools/${this.id}`);
+        if (this.id === r.spool.id) { this.spool = r.spool; this.history = r.history; }
+      } catch (e) { toast(e.message, "error"); this.open = false; }
+    },
+    close() { this.open = false; this.id = null; },
+  });
+
+  Alpine.store("picker", {
+    open: false, title: "", hint: "", q: "", spools: [], _resolve: null,
+    async choose({ title = "Spule wählen", hint = "", states = "unbeschriftet,verpackt,im_einsatz" } = {}) {
+      Object.assign(this, { open: true, title, hint, q: "", spools: [] });
+      try { this.spools = (await api("GET", `/api/spools?state=${states}`)).spools; } catch (e) { toast(e.message, "error"); }
+      return new Promise((resolve) => { this._resolve = resolve; });
+    },
+    filtered() {
+      const q = this.q.trim().toLowerCase();
+      if (!q) return this.spools;
+      return this.spools.filter((s) => (/^\d+$/.test(q) ? String(s.number) === q || String(s.id) === q
+        : [s.vendor, s.material, s.name, s.color_hex].join(" ").toLowerCase().includes(q)));
+    },
+    close(v) {
+      this.open = false;
+      if (this._resolve) { const r = this._resolve; this._resolve = null; r(v); }
+    },
+  });
+
+  // Offene Detailansicht bei Änderungen automatisch aktualisieren
+  window.addEventListener("spool-changed", (ev) => {
+    const d = Alpine.store("detail");
+    if (d.open && d.id === ev.detail.id) d.load();
+  });
+  window.addEventListener("spool-updated", (ev) => {
+    const d = Alpine.store("detail");
+    if (d.open && ev.detail && d.id === ev.detail.id) d.load();
+  });
+});
+
+// ------------------------------------------------------------------ Seiten
+
+function scalePage() {
+  return {
+    spool: null, loading: false, loadedFor: null, timers: [],
+    init() {
+      this.sync(Alpine.store("status").scale);
+      window.addEventListener("scale-status", (ev) => this.sync(ev.detail.now, ev.detail.prev));
+      window.addEventListener("spool-changed", (ev) => { if (this.spool && ev.detail.id === this.spool.id) this.load(this.spool.id); });
+      window.addEventListener("spool-updated", (ev) => { if (this.spool && ev.detail && ev.detail.id === this.spool.id) this.spool = ev.detail; });
+    },
+    get scale() { return Alpine.store("status").scale; },
+    get tag() { return this.scale.tag || { state: "none" }; },
+    sync(now, prev) {
+      const tag = (now && now.tag) || { state: "none" };
+      if (tag.state === "spool") {
+        const isNew = !prev || !prev.tag || prev.tag.spool_id !== tag.spool_id || prev.tag.ts !== tag.ts;
+        if (isNew || this.loadedFor !== tag.spool_id) {
+          this.load(tag.spool_id);
+          // FilaMan meldet das Gewicht erst nach Stabilisierung → kurz danach nochmal laden
+          this.timers.forEach(clearTimeout);
+          this.timers = [3000, 7000, 12000].map((ms) => setTimeout(() => this.load(tag.spool_id, true), ms));
+        }
+      } else if (tag.state !== "spool" && !(now && now.job)) {
+        this.spool = null; this.loadedFor = null;
+      }
+    },
+    async load(id, quiet = false) {
+      if (!quiet) this.loading = true;
+      try {
+        const r = await api("GET", `/api/spools/${id}`);
+        if (this.tag.state === "spool" && this.tag.spool_id === id) { this.spool = r.spool; this.loadedFor = id; }
+      } catch (e) {
+        if (!quiet) toast(e.message, "error");
+      } finally { this.loading = false; }
+    },
+    async writeForUnknown() {
+      const s = await Alpine.store("picker").choose({
+        title: "Tag für welche Spule?", hint: "Der Tag auf der Waage wird mit dieser Spule beschrieben.",
+      });
+      if (s) actions.writeTag(s);
+    },
+  };
+}
+
+function spoolsPage() {
+  const params = new URLSearchParams(location.search);
+  return {
+    state: params.get("state") || "aktiv", q: params.get("q") || "", spools: [], counts: {}, loading: true, nextNumber: null,
+    filters: [
+      { key: "aktiv", label: "Alle aktiven" }, { key: "unbeschriftet", label: "Unbeschriftet" },
+      { key: "verpackt", label: "Verpackt" }, { key: "im_einsatz", label: "Im Einsatz" }, { key: "leer", label: "Leer" },
+    ],
+    init() {
+      this.load();
+      let t = null;
+      window.addEventListener("spool-changed", () => { clearTimeout(t); t = setTimeout(() => this.load(true), 600); });
+      window.addEventListener("spool-updated", () => this.load(true));
+      this.$watch("q", () => { clearTimeout(this._qt); this._qt = setTimeout(() => this.load(true), 250); });
+    },
+    count(key) {
+      const c = this.counts || {};
+      if (key === "aktiv") return (c.unbeschriftet || 0) + (c.verpackt || 0) + (c.im_einsatz || 0);
+      return c[key] || 0;
+    },
+    setState(k) { this.state = k; this.load(); },
+    async load(quiet = false) {
+      if (!quiet) this.loading = true;
+      const st = this.state === "aktiv" ? "unbeschriftet,verpackt,im_einsatz" : this.state;
+      try {
+        const r = await api("GET", `/api/spools?state=${st}&q=${encodeURIComponent(this.q)}`);
+        this.spools = r.spools; this.counts = r.counts; this.nextNumber = r.next_number;
+        history.replaceState(null, "", `?state=${this.state}${this.q ? "&q=" + encodeURIComponent(this.q) : ""}`);
+      } catch (e) { toast(e.message, "error"); } finally { this.loading = false; }
+    },
+  };
+}
+
+function labelPage() {
+  const params = new URLSearchParams(location.search);
+  const ids = (params.get("ids") || "").split(",").map(Number).filter(Boolean);
+  return {
+    ids, queue: [], current: null, number: null, suggested: null, packed: true, conflict: null,
+    busy: false, loading: true, done: [], saved: false,
+    async init() {
+      await this.loadQueue();
+      window.addEventListener("spool-updated", (ev) => {
+        if (this.current && ev.detail && ev.detail.id === this.current.id) this.current = ev.detail;
+      });
+    },
+    async loadQueue() {
+      this.loading = true;
+      try {
+        const r = await api("GET", "/api/spools?state=unbeschriftet");
+        let list = r.spools;
+        if (this.ids.length) list = list.filter((s) => this.ids.includes(s.id)).sort((a, b) => this.ids.indexOf(a.id) - this.ids.indexOf(b.id));
+        this.queue = list.filter((s) => !this.done.some((d) => d.id === s.id));
+      } catch (e) { toast(e.message, "error"); } finally { this.loading = false; }
+    },
+    get scaleOnline() { return Alpine.store("status").scale.online; },
+    async select(s) {
+      this.current = s; this.conflict = null; this.saved = false;
+      this.packed = s.has_packed_flag ? s.packed : true;
+      this.number = null; this.suggested = null;
+      try { const r = await api("GET", "/api/next-number"); this.suggested = r.next_number; this.number = r.next_number; } catch (e) { toast(e.message, "error"); }
+      this.$nextTick(() => { const el = document.getElementById("labelNumber"); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); });
+    },
+    async save(withTag, archiveConflict = false) {
+      if (!(this.number > 0) || !this.current) return;
+      if (archiveConflict) {
+        const c = this.conflict;
+        const ok = await Alpine.store("confirm").ask({
+          title: `Spule #${c.number} archivieren?`,
+          message: `${spoolTitle(c)} (${c.vendor}, Spule #${c.id}) wird archiviert und ihre NFC-ID geleert. Danach bekommt die neue Spule die Nummer ${this.number}.`,
+          confirmText: "Archivieren & übernehmen", danger: true,
+        });
+        if (!ok) return;
+      }
+      this.busy = true;
+      try {
+        if (!this.saved || this.current.number !== this.number) {
+          const r = await api("POST", `/api/spools/${this.current.id}/number`,
+            { number: this.number, packed: this.packed, archive_conflict: archiveConflict }, { raw: true });
+          if (r.status === 409) { this.conflict = r.data.conflict; return; }
+          if (!r.ok) throw new Error((r.data && r.data.detail) || "Speichern fehlgeschlagen");
+          this.current = r.data.spool; this.conflict = null; this.saved = true;
+          toast(`Nummer ${this.number} gespeichert`, "success");
+        }
+        if (withTag) {
+          const res = await actions.writeTag(this.current, { packed: this.packed });
+          if (!res) return; // Fehler steht im Dialog; Nummer bleibt gespeichert
+          this.current = res;
+        }
+        this.finishCurrent();
+      } catch (e) { toast(e.message, "error"); } finally { this.busy = false; }
+    },
+    finishCurrent() {
+      this.done.push(this.current);
+      this.queue = this.queue.filter((s) => s.id !== this.current.id);
+      this.current = null; this.saved = false;
+      if (this.queue.length) this.select(this.queue[0]);
+    },
+    skip() { this.current = null; this.saved = false; },
+  };
+}
+
+function importPage() {
+  return {
+    files: [], text: "", busy: false, step: "input", proposals: [], currency: null, notes: null, created: [], committing: false,
+    addFiles(list) {
+      for (const f of list) {
+        if (this.files.length >= 10) { toast("Maximal 10 Dateien", "warn"); break; }
+        this.files.push({ file: f, name: f.name, type: f.type, size: f.size, url: f.type.startsWith("image/") ? URL.createObjectURL(f) : null });
+      }
+    },
+    removeFile(i) { this.files.splice(i, 1); },
+    async analyze() {
+      if (!this.files.length && !this.text.trim()) { toast("Bitte Bild, PDF oder Text angeben", "warn"); return; }
+      this.busy = true;
+      const fd = new FormData();
+      this.files.forEach((f) => fd.append("files", f.file, f.name));
+      fd.append("text", this.text);
+      try {
+        const r = await api("POST", "/api/import/analyze", fd);
+        this.proposals = r.proposals.map((p) => this.decorate(p));
+        this.currency = r.currency; this.notes = r.notes;
+        this.step = "review";
+        if (!this.proposals.length) toast("Keine Filament-Positionen erkannt", "warn");
+      } catch (e) { toast(e.message, "error"); } finally { this.busy = false; }
+    },
+    decorate(p) {
+      const opts = p.options || [];
+      const choiceKey = this.keyOf(p.choice);
+      return { ...p, include: true, choiceKey, dirty: false };
+    },
+    keyOf(o) { return o.kind === "existing" ? `e:${o.filament_id}` : o.kind === "spoolmandb" ? `x:${o.external_id}` : "new"; },
+    chosen(p) {
+      if (p.choiceKey === "new") return { kind: "new", vendor: p.item.vendor, material: p.item.material, name: this.newName(p), color_hex: null, color_hexes: [] };
+      return (p.options || []).find((o) => this.keyOf(o) === p.choiceKey) || p.choice;
+    },
+    newName(p) {
+      const line = (p.item.product_line || "").trim();
+      return (line && !["basic", "standard", "refill"].includes(line.toLowerCase()) ? line + " " : "") + p.item.color_name;
+    },
+    kindLabel(k) { return { existing: "Spoolman", spoolmandb: "SpoolmanDB", new: "Neu anlegen" }[k]; },
+    kindClass(k) { return { existing: "state-im_einsatz", spoolmandb: "state-verpackt", new: "state-unbeschriftet" }[k]; },
+    async rematch(p) {
+      try {
+        const r = await api("POST", "/api/import/match", p.item);
+        p.options = r.options; p.choice = r.choice; p.choiceKey = this.keyOf(r.choice); p.dirty = false;
+        toast("Zuordnung aktualisiert", "success");
+      } catch (e) { toast(e.message, "error"); }
+    },
+    get selected() { return this.proposals.filter((p) => p.include); },
+    get totalSpools() { return this.selected.reduce((n, p) => n + (parseInt(p.item.quantity) || 0), 0); },
+    async commit() {
+      const positions = this.selected.map((p) => {
+        const c = this.chosen(p);
+        return {
+          kind: c.kind, filament_id: c.filament_id ?? null, external_id: c.external_id ?? null,
+          vendor: p.item.vendor, material: p.item.material, name: c.kind === "new" ? this.newName(p) : c.name,
+          weight: p.item.weight_g || null, quantity: parseInt(p.item.quantity) || 1,
+          price: p.item.price === "" || p.item.price === null ? null : Number(p.item.price),
+          article_number: p.item.article_number || null,
+        };
+      });
+      if (!positions.length) { toast("Keine Position ausgewählt", "warn"); return; }
+      const newCount = positions.filter((p) => p.kind !== "existing").length;
+      const ok = await Alpine.store("confirm").ask({
+        title: `${this.totalSpools} Spulen anlegen?`,
+        message: `Es werden ${this.totalSpools} Spulen im Zustand „Unbeschriftet“ angelegt` +
+          (newCount ? `, dazu ggf. ${newCount} neue Filament-Einträge.` : "."),
+        confirmText: "Anlegen",
+      });
+      if (!ok) return;
+      this.committing = true;
+      try {
+        const r = await api("POST", "/api/import/commit", { confirm: true, positions });
+        this.created = r.spools; this.step = "done";
+        toast(`${r.spools.length} Spulen angelegt`, "success");
+      } catch (e) { toast(e.message, "error"); } finally { this.committing = false; }
+    },
+    labelNow() { location.href = "/beschriften?ids=" + this.created.map((s) => s.id).join(","); },
+    reset() { this.files = []; this.text = ""; this.proposals = []; this.created = []; this.step = "input"; },
+    fmtSize(b) { return b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB"; },
+  };
+}
+
+function historyPage() {
+  const params = new URLSearchParams(location.search);
+  return {
+    entries: [], loading: true, more: true,
+    f: { spool_id: params.get("spool_id") || "", number: params.get("number") || "", source: "", kind: "", since: "", until: "" },
+    init() {
+      this.load();
+      window.addEventListener("history-entry", (ev) => { if (this.matches(ev.detail)) this.entries.unshift(ev.detail); });
+    },
+    matches(e) {
+      const f = this.f;
+      if (f.spool_id && String(e.spool_id) !== String(f.spool_id)) return false;
+      if (f.number && String(e.number) !== String(f.number)) return false;
+      if (f.source && e.source !== f.source) return false;
+      if (f.kind && e.kind !== f.kind) return false;
+      if (f.since || f.until) return false;
+      return true;
+    },
+    query(offset) {
+      const p = new URLSearchParams();
+      for (const [k, v] of Object.entries(this.f)) if (v) p.set(k, v);
+      p.set("limit", 100); p.set("offset", offset);
+      return p.toString();
+    },
+    async load(append = false) {
+      this.loading = true;
+      try {
+        const r = await api("GET", "/api/history?" + this.query(append ? this.entries.length : 0));
+        this.entries = append ? this.entries.concat(r.entries) : r.entries;
+        this.more = r.entries.length === 100;
+      } catch (e) { toast(e.message, "error"); } finally { this.loading = false; }
+    },
+    reset() { this.f = { spool_id: "", number: "", source: "", kind: "", since: "", until: "" }; this.load(); },
+    groups() {
+      const out = [];
+      for (const e of this.entries) {
+        const day = fmtDay(e.ts);
+        if (!out.length || out[out.length - 1].day !== day) out.push({ day, items: [] });
+        out[out.length - 1].items.push(e);
+      }
+      return out;
+    },
+    kindIcon(e) { return e.kind; },
+  };
+}
+
+function settingsPage() {
+  return {
+    s: null, form: { spoolman_url: "", scale_ip: "", openrouter_model: "", telegram_chat_id: "" },
+    secretEdit: { openrouter_api_key: false, telegram_bot_token: false },
+    secretVal: { openrouter_api_key: "", telegram_bot_token: "" },
+    tests: { spoolman: null, scale: null }, testing: { spoolman: false, scale: false },
+    pw: { current: "", new: "", new2: "" }, legacy: [], saving: false,
+    async init() {
+      await this.load();
+      this.loadLegacy();
+    },
+    async load() {
+      try {
+        this.s = await api("GET", "/api/settings");
+        this.form = { spoolman_url: this.s.spoolman_url, scale_ip: this.s.scale_ip, openrouter_model: this.s.openrouter_model, telegram_chat_id: this.s.telegram_chat_id };
+      } catch (e) { toast(e.message, "error"); }
+    },
+    async loadLegacy() {
+      try { this.legacy = (await api("GET", "/api/legacy")).spools; } catch (e) { this.legacy = []; }
+    },
+    async save(keys, label) {
+      this.saving = true;
+      const body = {};
+      keys.forEach((k) => (body[k] = this.form[k] ?? ""));
+      try {
+        this.s = await api("PUT", "/api/settings", body);
+        keys.forEach((k) => (this.form[k] = this.s[k]));
+        toast(`${label} gespeichert`, "success");
+      } catch (e) { toast(e.message, "error"); } finally { this.saving = false; }
+    },
+    async test(kind) {
+      this.testing[kind] = true; this.tests[kind] = null;
+      try {
+        const value = kind === "spoolman" ? this.form.spoolman_url : this.form.scale_ip;
+        this.tests[kind] = await api("POST", `/api/${kind}/test`, { value });
+      } catch (e) { this.tests[kind] = { ok: false, error: e.message }; } finally { this.testing[kind] = false; }
+    },
+    async saveSecret(key) {
+      const value = this.secretVal[key].trim();
+      if (!value) { toast("Bitte einen Wert eingeben", "warn"); return; }
+      try {
+        this.s = await api("POST", "/api/settings/secret", { key, value });
+        this.secretVal[key] = ""; this.secretEdit[key] = false;
+        toast("Gespeichert", "success");
+      } catch (e) { toast(e.message, "error"); }
+    },
+    async clearSecret(key, label) {
+      const ok = await Alpine.store("confirm").ask({ title: `${label} löschen?`, message: "Der gespeicherte Wert wird entfernt.", confirmText: "Löschen", danger: true });
+      if (!ok) return;
+      try { this.s = await api("POST", "/api/settings/secret", { key, value: null }); toast("Gelöscht", "success"); } catch (e) { toast(e.message, "error"); }
+    },
+    async changePassword() {
+      if (this.pw.new !== this.pw.new2) { toast("Die neuen Passwörter stimmen nicht überein", "warn"); return; }
+      try {
+        await api("POST", "/api/settings/password", { current: this.pw.current, new: this.pw.new });
+        this.pw = { current: "", new: "", new2: "" };
+        toast("Passwort geändert – andere Geräte wurden abgemeldet", "success");
+      } catch (e) { toast(e.message, "error"); }
+    },
+    async clearHistory() {
+      const ok = await Alpine.store("confirm").ask({ title: "Verlauf löschen?", message: "Alle Verlaufseinträge werden endgültig gelöscht. Spoolman selbst bleibt unverändert.", confirmText: "Endgültig löschen", danger: true });
+      if (!ok) return;
+      try { await api("POST", "/api/history/clear", { confirm: true }); toast("Verlauf gelöscht", "success"); } catch (e) { toast(e.message, "error"); }
+    },
+    async migrateLegacy() {
+      const ok = await Alpine.store("confirm").ask({
+        title: `${this.legacy.length} Spulen übernehmen?`,
+        message: "Spulen mit Ort „Verpackt“ bekommen verpackt = ja und einen leeren Ort. Sie erscheinen danach unter „Beschriften“.",
+        confirmText: "Übernehmen",
+      });
+      if (!ok) return;
+      try {
+        const r = await api("POST", "/api/legacy/migrate", { confirm: true });
+        toast(`${r.migrated.length} Spulen übernommen`, "success");
+        this.loadLegacy();
+      } catch (e) { toast(e.message, "error"); }
+    },
+  };
+}

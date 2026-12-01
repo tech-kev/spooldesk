@@ -1,0 +1,9 @@
+{% extends "_auth_layout.html" %}
+{% block subtitle %}Bitte anmelden.{% endblock %}
+{% block form %}
+<input type="text" name="username" value="spooldesk" autocomplete="username" class="hidden" aria-hidden="true">
+<label class="label" for="password">Passwort</label>
+<input id="password" name="password" type="password" class="input" autocomplete="current-password" required autofocus>
+<button class="btn btn-primary mt-2 h-14 text-base">Anmelden</button>
+<p class="text-xs text-muted">Du bleibst auf diesem Gerät angemeldet, bis du dich abmeldest.</p>
+{% endblock %}

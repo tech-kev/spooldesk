@@ -1,0 +1,13 @@
+.git
+.github
+.venv
+.devdata
+.pytest-data
+.pytest_cache
+**/__pycache__
+data
+logs
+screenshots
+tests
+tools
+app/static/css/app.css

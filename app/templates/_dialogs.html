@@ -1,0 +1,189 @@
+{% from "_icons.html" import icon %}
+{# ----------------------------------------------------------------- Bestätigung #}
+<div x-data x-cloak>
+  <div class="sheet-backdrop z-[60]" x-show="$store.confirm.open" x-transition.opacity @click="$store.confirm.answer(false)"></div>
+  <div class="sheet z-[61]" x-show="$store.confirm.open" x-transition role="alertdialog">
+    <div class="flex items-start gap-3">
+      <div class="grid size-11 shrink-0 place-items-center rounded-2xl"
+           :class="$store.confirm.danger ? 'bg-rose-500/15 text-rose-500' : 'bg-accent/15 text-accent'">
+        {{ icon("warn") }}
+      </div>
+      <div class="min-w-0">
+        <h2 class="text-lg font-bold" x-text="$store.confirm.title"></h2>
+        <p class="mt-1 whitespace-pre-line text-muted" x-text="$store.confirm.message"></p>
+      </div>
+    </div>
+    <div class="mt-6 grid grid-cols-2 gap-3">
+      <button type="button" class="btn btn-secondary" @click="$store.confirm.answer(false)" x-text="$store.confirm.cancelText"></button>
+      <button type="button" class="btn" :class="$store.confirm.danger ? 'btn-danger' : 'btn-primary'"
+              @click="$store.confirm.answer(true)" x-text="$store.confirm.confirmText"></button>
+    </div>
+  </div>
+</div>
+
+{# ----------------------------------------------------------------- Nummer ändern #}
+<div x-data x-cloak>
+  <div class="sheet-backdrop" x-show="$store.numberDlg.open" x-transition.opacity @click="$store.numberDlg.close()"></div>
+  <div class="sheet" x-show="$store.numberDlg.open" x-transition>
+    <template x-if="$store.numberDlg.spool">
+      <div>
+        <div class="flex items-center gap-3">
+          <div class="swatch size-12 rounded-xl" :style="swatch($store.numberDlg.spool)"></div>
+          <div class="min-w-0">
+            <h2 class="text-lg font-bold">Nummer vergeben</h2>
+            <p class="truncate text-sm text-muted" x-text="spoolTitle($store.numberDlg.spool)"></p>
+          </div>
+        </div>
+        <label class="label mt-5" for="numberInput">Nummer (Vorschlag: <span x-text="$store.numberDlg.suggested"></span>)</label>
+        <input id="numberInput" type="number" inputmode="numeric" min="1" class="input text-center text-3xl font-bold tabular-nums h-16"
+               x-model.number="$store.numberDlg.number" @keydown.enter="$store.numberDlg.save()">
+        <label class="mt-4 flex items-center justify-between gap-3 rounded-xl border border-line bg-card2 px-4 py-3">
+          <span><span class="font-semibold">Noch verpackt</span><span class="block text-xs text-muted">Spule liegt noch im Karton</span></span>
+          <button type="button" class="toggle" :class="$store.numberDlg.packed && 'toggle-on'" @click="$store.numberDlg.packed = !$store.numberDlg.packed"><span class="toggle-knob"></span></button>
+        </label>
+        <template x-if="$store.numberDlg.conflict">
+          <div class="mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4">
+            <p class="font-semibold text-amber-600 dark:text-amber-300">Nummer <span x-text="$store.numberDlg.number"></span> ist schon vergeben an:</p>
+            <div class="mt-3 flex items-center gap-3">
+              <div class="swatch size-10 rounded-lg" :style="swatch($store.numberDlg.conflict)"></div>
+              <div class="min-w-0 text-sm">
+                <p class="truncate font-semibold" x-text="spoolTitle($store.numberDlg.conflict)"></p>
+                <p class="text-muted"><span x-text="$store.numberDlg.conflict.state_label"></span> · <span x-text="fmtWeight($store.numberDlg.conflict.remaining_weight)"></span> · Spule #<span x-text="$store.numberDlg.conflict.id"></span></p>
+              </div>
+            </div>
+            <button type="button" class="btn btn-danger mt-4 w-full" @click="$store.numberDlg.save(true)">
+              Alte Spule archivieren und Nummer übernehmen
+            </button>
+          </div>
+        </template>
+        <div class="mt-6 grid grid-cols-2 gap-3">
+          <button type="button" class="btn btn-secondary" @click="$store.numberDlg.close()">Abbrechen</button>
+          <button type="button" class="btn btn-primary" :disabled="$store.numberDlg.busy || !($store.numberDlg.number > 0)" @click="$store.numberDlg.save()">Speichern</button>
+        </div>
+      </div>
+    </template>
+  </div>
+</div>
+
+{# ----------------------------------------------------------------- Tag schreiben #}
+<div x-data x-cloak>
+  <div class="sheet-backdrop z-[55]" x-show="$store.writer.open" x-transition.opacity></div>
+  <div class="sheet z-[56]" x-show="$store.writer.open" x-transition>
+    <template x-if="$store.writer.spool">
+      <div class="text-center">
+        <div class="mx-auto grid size-28 place-items-center rounded-full relative"
+             :class="{
+               'text-accent': ['start','waiting_tag','written','syncing'].includes($store.writer.phase),
+               'text-emerald-500': $store.writer.phase === 'done',
+               'text-rose-500': $store.writer.phase === 'error'}">
+          <span class="absolute inset-0 rounded-full pulse-ring opacity-40" x-show="['start','waiting_tag'].includes($store.writer.phase)"></span>
+          <div class="relative grid size-28 place-items-center rounded-full bg-current/15">
+            <template x-if="$store.writer.phase === 'waiting_tag'">
+              <span class="text-4xl font-black tabular-nums" x-text="$store.writer.countdown"></span>
+            </template>
+            <template x-if="$store.writer.phase === 'done'"><span>{{ icon("check", "size-14") }}</span></template>
+            <template x-if="$store.writer.phase === 'error'"><span>{{ icon("x", "size-14") }}</span></template>
+            <template x-if="['start','written','syncing'].includes($store.writer.phase)"><span>{{ icon("nfc", "size-14") }}</span></template>
+          </div>
+        </div>
+        <h2 class="mt-5 text-xl font-bold" x-text="$store.writer.headline()"></h2>
+        <p class="mt-1 text-muted" x-text="$store.writer.message"></p>
+        <div class="mt-4 inline-flex items-center gap-2 rounded-full bg-card2 px-3 py-1.5 text-sm">
+          <span class="swatch size-4 rounded-full" :style="swatch($store.writer.spool)"></span>
+          <span class="font-semibold" x-text="$store.writer.spool.number ? '#' + $store.writer.spool.number : 'ohne Nummer'"></span>
+          <span class="text-muted truncate max-w-48" x-text="spoolTitle($store.writer.spool)"></span>
+        </div>
+        <div class="mt-6" x-show="['done','error'].includes($store.writer.phase)">
+          <button type="button" class="btn btn-primary w-full" @click="$store.writer.close()">OK</button>
+        </div>
+      </div>
+    </template>
+  </div>
+</div>
+
+{# ----------------------------------------------------------------- Spulen-Details #}
+<div x-data x-cloak>
+  <div class="sheet-backdrop" x-show="$store.detail.open" x-transition.opacity @click="$store.detail.close()"></div>
+  <div class="sheet" x-show="$store.detail.open" x-transition>
+    <template x-if="$store.detail.spool">
+      <div x-data="{ s: null }" x-effect="s = $store.detail.spool">
+        <div class="flex items-start gap-4">
+          <div class="swatch size-20 rounded-2xl" :style="swatch(s)"></div>
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-3xl font-black tabular-nums" x-text="s.number ? '#' + s.number : '—'"></span>
+              <span class="badge" :class="'state-' + s.state" x-text="s.state_label"></span>
+            </div>
+            <p class="mt-1 font-semibold" x-text="spoolTitle(s)"></p>
+            <p class="text-sm text-muted" x-text="s.vendor"></p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm -mr-2 -mt-1" @click="$store.detail.close()" aria-label="Schließen">{{ icon("x") }}</button>
+        </div>
+        <dl class="mt-5 grid grid-cols-2 gap-3 text-sm">
+          <div class="rounded-xl bg-card2 p-3"><dt class="text-muted">Restgewicht</dt><dd class="text-lg font-bold tabular-nums" x-text="fmtWeight(s.remaining_weight)"></dd></div>
+          <div class="rounded-xl bg-card2 p-3"><dt class="text-muted">Spoolman-ID</dt><dd class="text-lg font-bold tabular-nums" x-text="'#' + s.id"></dd></div>
+          <div class="rounded-xl bg-card2 p-3"><dt class="text-muted">NFC-Tag</dt><dd class="truncate font-mono text-xs mt-1" x-text="s.nfc_id || 'kein Tag'"></dd></div>
+          <div class="rounded-xl bg-card2 p-3"><dt class="text-muted">Farbe</dt><dd class="font-mono text-xs mt-1" x-text="s.color_hex ? '#' + s.color_hex : 'unbekannt'"></dd></div>
+          <div class="rounded-xl bg-card2 p-3" x-show="s.price != null"><dt class="text-muted">Preis</dt><dd class="font-semibold" x-text="fmtPrice(s.price)"></dd></div>
+          <div class="rounded-xl bg-card2 p-3"><dt class="text-muted">Registriert</dt><dd class="font-semibold" x-text="fmtDate(s.registered)"></dd></div>
+          <div class="col-span-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-200" x-show="s.location_invalid">
+            Ort „<span x-text="s.location"></span>“ ist keine gültige Nummer.
+          </div>
+        </dl>
+        <div class="mt-4 grid grid-cols-2 gap-2 [&_.btn]:text-sm" x-show="!s.archived">
+          <button type="button" class="btn btn-success" x-show="s.state === 'verpackt'" @click="actions.unpack(s)">{{ icon("unbox", "size-5") }}Auspacken</button>
+          <button type="button" class="btn btn-secondary" @click="actions.writeTag(s)" :disabled="!$store.status.scale.online">{{ icon("nfc", "size-5") }}Tag schreiben</button>
+          <button type="button" class="btn btn-secondary" @click="actions.number(s)">{{ icon("hash", "size-5") }}Nummer ändern</button>
+          <button type="button" class="btn btn-secondary text-rose-500" @click="actions.archive(s)">{{ icon("archive", "size-5") }}Archivieren</button>
+        </div>
+        <p class="mt-2 text-xs text-muted" x-show="!s.archived && !$store.status.scale.online">Tag schreiben geht nur, wenn die Waage online ist.</p>
+
+        <h3 class="mt-6 mb-3 text-sm font-bold uppercase tracking-wide text-muted">Zeitleiste</h3>
+        <div x-show="!$store.detail.history.length" class="text-sm text-muted">Noch keine Einträge.</div>
+        <ol class="relative ml-2 border-l border-line">
+          <template x-for="e in $store.detail.history" :key="e.id">
+            <li class="mb-4 ml-4">
+              <span class="absolute -left-[5px] mt-1.5 size-2.5 rounded-full" :class="sourceDot(e.source)"></span>
+              <div class="flex flex-wrap items-center gap-2 text-xs text-muted">
+                <span x-text="fmtDateTime(e.ts)"></span>
+                <span class="badge" :class="'src-' + e.source" x-text="sourceLabel(e.source)"></span>
+              </div>
+              <p class="mt-0.5 text-sm font-medium" x-text="historyTitle(e)"></p>
+              <template x-for="line in diffLines(e)"><p class="text-sm text-muted" x-text="line"></p></template>
+            </li>
+          </template>
+        </ol>
+        <a class="btn btn-ghost btn-sm w-full" :href="'/verlauf?spool_id=' + s.id">Ganzen Verlauf anzeigen</a>
+      </div>
+    </template>
+    <template x-if="!$store.detail.spool && $store.detail.open">
+      <div class="py-10 text-center text-muted">Lade …</div>
+    </template>
+  </div>
+</div>
+
+{# ----------------------------------------------------------------- Spule wählen #}
+<div x-data x-cloak>
+  <div class="sheet-backdrop" x-show="$store.picker.open" x-transition.opacity @click="$store.picker.close(null)"></div>
+  <div class="sheet" x-show="$store.picker.open" x-transition>
+    <h2 class="text-lg font-bold" x-text="$store.picker.title"></h2>
+    <p class="text-sm text-muted" x-text="$store.picker.hint"></p>
+    <div class="relative mt-4">
+      <input type="search" class="input pl-11" placeholder="Nummer, Hersteller, Farbe …" x-model="$store.picker.q">
+      <span class="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted">{{ icon("search", "size-5") }}</span>
+    </div>
+    <div class="mt-3 grid max-h-[55dvh] gap-2 overflow-y-auto">
+      <template x-for="s in $store.picker.filtered()" :key="s.id">
+        <button type="button" class="flex w-full min-w-0 items-center gap-3 rounded-xl border border-line bg-card2 p-3 text-left" @click="$store.picker.close(s)">
+          <span class="swatch size-10 rounded-lg" :style="swatch(s)"></span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate font-semibold" x-text="(s.number ? '#' + s.number + ' · ' : '') + spoolTitle(s)"></span>
+            <span class="text-xs text-muted" x-text="s.vendor + ' · ' + s.state_label"></span>
+          </span>
+        </button>
+      </template>
+      <p class="py-6 text-center text-sm text-muted" x-show="!$store.picker.filtered().length">Keine passenden Spulen.</p>
+    </div>
+    <button type="button" class="btn btn-secondary mt-4 w-full" @click="$store.picker.close(null)">Abbrechen</button>
+  </div>
+</div>

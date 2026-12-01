@@ -1,0 +1,142 @@
+"""SpoolDesk – FastAPI-App."""
+
+from __future__ import annotations
+
+import logging
+import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import auth, config, logic
+from .db import Database
+from .events import EventBus
+from .logging_setup import setup_logging
+from .services.scale import ScaleService
+from .services.spoolman_ws import SpoolmanWatcher
+from .settings import Settings
+from .spoolman import SpoolmanClient
+
+log = logging.getLogger("spooldesk")
+
+PUBLIC_PREFIXES = ("/static/", "/login", "/setup", "/healthz", "/favicon.ico", "/manifest.webmanifest")
+
+
+@dataclass
+class Context:
+    db: Database
+    settings: Settings
+    bus: EventBus
+    tracker: logic.SourceTracker
+    spoolman: SpoolmanClient
+    watcher: SpoolmanWatcher
+    scale: ScaleService
+
+
+async def build_context(db_path=None, *, start_services: bool = True, **overrides) -> Context:
+    db = Database(db_path or config.DB_PATH)
+    await db.connect()
+    settings = Settings(db)
+    await settings.load()
+    bus = EventBus()
+    tracker = logic.SourceTracker()
+    spoolman = overrides.get("spoolman") or SpoolmanClient(lambda: settings.spoolman_url, tracker)
+    spoolman.tracker = tracker
+    watcher = SpoolmanWatcher(spoolman, db, bus, tracker, **overrides.get("watcher_kwargs", {}))
+    scale = ScaleService(lambda: settings.scale_ip, db, bus, tracker, spoolman, watcher=watcher,
+                         **overrides.get("scale_kwargs", {}))
+
+    def on_settings_change(keys: set[str]) -> None:
+        if "spoolman_url" in keys:
+            spoolman.invalidate_caches()
+            watcher.reconnect_now()
+        if "scale_ip" in keys:
+            scale.restart()
+
+    settings.on_change(on_settings_change)
+    ctx = Context(db, settings, bus, tracker, spoolman, watcher, scale)
+    if start_services:
+        await watcher.start()
+        await scale.start()
+    return ctx
+
+
+async def shutdown_context(ctx: Context) -> None:
+    await ctx.scale.stop()
+    await ctx.watcher.stop()
+    await ctx.spoolman.close()
+    await ctx.db.close()
+
+
+def create_app(ctx_factory=None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if ctx_factory is None:
+            setup_logging()
+            log.info("SpoolDesk startet (Daten: %s, Logs: %s)", config.DATA_DIR, config.LOG_DIR)
+            ctx = await build_context()
+        else:
+            ctx = await ctx_factory()
+        app.state.ctx = ctx
+        await ctx.db.prune_sessions(config.SESSION_MAX_AGE)
+        try:
+            yield
+        finally:
+            await shutdown_context(ctx)
+
+    app = FastAPI(title="SpoolDesk", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=config.STATIC_DIR), name="static")
+
+    touched: dict[str, float] = {}
+
+    @app.middleware("http")
+    async def auth_middleware(request: Request, call_next):
+        path = request.url.path
+        ctx: Context = request.app.state.ctx
+        is_api = path.startswith("/api/")
+        request.state.session = None
+        if not path.startswith(PUBLIC_PREFIXES):
+            if not ctx.settings.password_hash:
+                if is_api:
+                    return JSONResponse({"detail": "Setup erforderlich"}, status_code=401)
+                return RedirectResponse("/setup", status_code=303)
+            session = await auth.current_session(ctx.db, request)
+            if session is None:
+                if is_api:
+                    return JSONResponse({"detail": "Nicht angemeldet"}, status_code=401)
+                return RedirectResponse("/login", status_code=303)
+            request.state.session = session
+            now = time.time()
+            if now - touched.get(session, 0) > 3600:
+                touched[session] = now
+                await ctx.db.touch_session(session)
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        return response
+
+    from .routes import api, pages
+
+    app.include_router(pages.router)
+    app.include_router(api.router)
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz():
+        return {"ok": True}
+
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    async def manifest():
+        return FileResponse(config.STATIC_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon():
+        return FileResponse(config.STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
+
+    return app
+
+
+app = create_app()

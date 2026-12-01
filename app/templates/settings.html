@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% macro secret(key, label, placeholder) %}
+<div>
+  <label class="label">{{ label }}</label>
+  <template x-if="s.secrets.{{ key }} && !secretEdit.{{ key }}">
+    <div class="flex items-center gap-2">
+      <div class="input flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-muted">{{ icon("key", "size-5") }}gesetzt ●●●●</div>
+      <button type="button" class="btn btn-secondary btn-sm h-12" @click="secretEdit.{{ key }} = true">Ersetzen</button>
+      <button type="button" class="btn btn-ghost btn-sm h-12 text-rose-500" @click="clearSecret('{{ key }}', '{{ label }}')" aria-label="Löschen">{{ icon("trash", "size-5") }}</button>
+    </div>
+  </template>
+  <template x-if="!s.secrets.{{ key }} || secretEdit.{{ key }}">
+    <div class="flex items-center gap-2">
+      <input type="password" class="input min-w-0 flex-1" autocomplete="off" placeholder="{{ placeholder }}" x-model="secretVal.{{ key }}">
+      <button type="button" class="btn btn-primary btn-sm h-12" @click="saveSecret('{{ key }}')">Speichern</button>
+      <button type="button" class="btn btn-ghost btn-sm h-12" x-show="secretEdit.{{ key }}" @click="secretEdit.{{ key }} = false; secretVal.{{ key }} = ''">{{ icon("x", "size-5") }}</button>
+    </div>
+  </template>
+</div>
+{% endmacro %}
+{% macro testresult(kind) %}
+<template x-if="tests.{{ kind }}">
+  <div class="mt-3 flex items-start gap-2 rounded-xl p-3 text-sm"
+       :class="tests.{{ kind }}.ok ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'">
+    <span class="mt-0.5" x-show="tests.{{ kind }}.ok">{{ icon("check", "size-5") }}</span>
+    <span class="mt-0.5" x-show="!tests.{{ kind }}.ok">{{ icon("x", "size-5") }}</span>
+    <span x-text="{{ 'testSpoolmanText()' if kind == 'spoolman' else 'testScaleText()' }}"></span>
+  </div>
+</template>
+{% endmacro %}
+{% block content %}
+<div x-data="Object.assign(settingsPage(), {
+  testSpoolmanText() { const t = this.tests.spoolman; return t.ok ? 'Verbunden – Spoolman ' + t.version + (t.warning ? ' · ' + t.warning : '') : t.error; },
+  testScaleText() { const t = this.tests.scale; return t.ok ? 'FilaMan antwortet' + (t.heartbeat && t.heartbeat.freeHeap !== undefined ? ' · freier Speicher ' + t.heartbeat.freeHeap + ' KB' : '') + (t.heartbeat && t.heartbeat.spoolman_connected !== undefined ? ' · FilaMan↔Spoolman ' + (t.heartbeat.spoolman_connected ? 'ok' : 'getrennt') : '') : t.error; }
+})" x-cloak class="space-y-4">
+
+  {% if welcome %}
+  <section class="rounded-2xl border border-accent/40 bg-accent/10 p-4">
+    <p class="font-bold">Willkommen bei SpoolDesk!</p>
+    <p class="text-sm text-muted">Trage jetzt Spoolman-URL und Waagen-IP ein und teste beide Verbindungen.</p>
+  </section>
+  {% endif %}
+
+  <template x-if="s">
+    <div class="space-y-4">
+      {# Spoolman #}
+      <section class="card p-4">
+        <h2 class="mb-3 flex items-center gap-2 font-bold">{{ icon("spools", "size-5") }}Spoolman
+          <span class="dot ml-auto" :class="$store.status.spoolman.online ? 'bg-emerald-500' : 'bg-rose-500'"></span></h2>
+        <label class="label" for="smUrl">URL</label>
+        <input id="smUrl" class="input" inputmode="url" placeholder="http://192.168.x.x:7912" x-model="form.spoolman_url">
+        <p class="mt-1 text-xs text-muted" x-show="s.spoolman_url_from_env">Aktuell Startwert aus der Umgebungsvariable SPOOLMAN_URL – Speichern übernimmt ihn dauerhaft.</p>
+        <div class="mt-3 grid grid-cols-2 gap-2">
+          <button type="button" class="btn btn-secondary" @click="test('spoolman')" :disabled="testing.spoolman">
+            <span x-show="!testing.spoolman">Testen</span><span x-show="testing.spoolman">Teste …</span></button>
+          <button type="button" class="btn btn-primary" @click="save(['spoolman_url'], 'Spoolman-URL')" :disabled="saving">Speichern</button>
+        </div>
+        {{ testresult("spoolman") }}
+      </section>
+
+      {# Waage #}
+      <section class="card p-4">
+        <h2 class="mb-3 flex items-center gap-2 font-bold">{{ icon("scale", "size-5") }}FilaMan-Waage
+          <span class="dot ml-auto" :class="$store.status.scale.online ? 'bg-emerald-500' : 'bg-rose-500'"></span></h2>
+        <label class="label" for="scaleIp">IP-Adresse</label>
+        <input id="scaleIp" class="input" inputmode="decimal" placeholder="192.168.x.x" x-model="form.scale_ip">
+        <p class="mt-1 text-xs text-muted">Bitte die IP statt <code>filaman.local</code> eintragen – mDNS funktioniert im Docker-Container meist nicht. Am besten im Router eine feste IP vergeben.</p>
+        <div class="mt-3 grid grid-cols-2 gap-2">
+          <button type="button" class="btn btn-secondary" @click="test('scale')" :disabled="testing.scale">
+            <span x-show="!testing.scale">Testen</span><span x-show="testing.scale">Teste …</span></button>
+          <button type="button" class="btn btn-primary" @click="save(['scale_ip'], 'Waagen-IP')" :disabled="saving">Speichern</button>
+        </div>
+        {{ testresult("scale") }}
+      </section>
+
+      {# KI-Import #}
+      <section class="card space-y-3 p-4">
+        <h2 class="flex items-center gap-2 font-bold">{{ icon("sparkles", "size-5") }}KI-Import (OpenRouter)</h2>
+        {{ secret("openrouter_api_key", "API-Key", "sk-or-…") }}
+        <div>
+          <label class="label" for="orModel">Modell</label>
+          <div class="flex gap-2">
+            <input id="orModel" class="input flex-1" x-model="form.openrouter_model" :placeholder="s.openrouter_model_default">
+            <button type="button" class="btn btn-primary btn-sm h-12" @click="save(['openrouter_model'], 'Modell')">Speichern</button>
+          </div>
+          <p class="mt-1 text-xs text-muted">Muss Bilder und PDFs verstehen. Standard: <code x-text="s.openrouter_model_default"></code></p>
+        </div>
+      </section>
+
+      {# Telegram #}
+      <section class="card space-y-3 p-4">
+        <h2 class="flex items-center gap-2 font-bold">{{ icon("info", "size-5") }}Telegram <span class="badge state-leer">noch ohne Funktion</span></h2>
+        {{ secret("telegram_bot_token", "Bot-Token", "123456:ABC…") }}
+        <div>
+          <label class="label" for="tgChat">Chat-ID</label>
+          <div class="flex gap-2">
+            <input id="tgChat" class="input flex-1" x-model="form.telegram_chat_id" inputmode="numeric">
+            <button type="button" class="btn btn-primary btn-sm h-12" @click="save(['telegram_chat_id'], 'Chat-ID')">Speichern</button>
+          </div>
+        </div>
+      </section>
+
+      {# Alt-Daten #}
+      <template x-if="legacy.length">
+        <section class="card border-amber-500/40 p-4">
+          <h2 class="mb-1 flex items-center gap-2 font-bold">{{ icon("warn", "size-5") }}Alt-Daten übernehmen</h2>
+          <p class="text-sm text-muted"><span x-text="legacy.length"></span> aktive Spulen haben als Ort „Verpackt“ (alte Konvention).
+            Übernehmen setzt <code>verpackt = ja</code> und leert den Ort – dann erscheinen sie unter „Beschriften“.</p>
+          <div class="mt-3 flex flex-wrap gap-1.5">
+            <template x-for="sp in legacy.slice(0, 24)" :key="sp.id"><span class="swatch size-6 rounded-full" :style="swatch(sp)" :title="spoolTitle(sp)"></span></template>
+          </div>
+          <button type="button" class="btn btn-secondary mt-3 w-full" @click="migrateLegacy()">Übernehmen …</button>
+        </section>
+      </template>
+
+      {# Passwort #}
+      <section class="card p-4">
+        <h2 class="mb-3 flex items-center gap-2 font-bold">{{ icon("key", "size-5") }}Passwort ändern</h2>
+        <form class="grid gap-2" @submit.prevent="changePassword()">
+          <input type="text" name="username" value="spooldesk" autocomplete="username" class="hidden" aria-hidden="true">
+          <input type="password" class="input" placeholder="Aktuelles Passwort" autocomplete="current-password" x-model="pw.current" required>
+          <input type="password" class="input" placeholder="Neues Passwort (min. 8 Zeichen)" autocomplete="new-password" x-model="pw.new" minlength="8" required>
+          <input type="password" class="input" placeholder="Neues Passwort wiederholen" autocomplete="new-password" x-model="pw.new2" minlength="8" required>
+          <button class="btn btn-primary mt-1">Passwort ändern</button>
+        </form>
+      </section>
+
+      {# Verlauf #}
+      <section class="card p-4">
+        <h2 class="mb-1 flex items-center gap-2 font-bold">{{ icon("history", "size-5") }}Verlauf</h2>
+        <p class="text-sm text-muted">Der Verlauf wird unbegrenzt aufbewahrt.</p>
+        <button type="button" class="btn btn-danger mt-3 w-full" @click="clearHistory()">{{ icon("trash", "size-5") }}Verlauf löschen …</button>
+      </section>
+
+      <form method="post" action="/logout"><button class="btn btn-secondary w-full">{{ icon("logout", "size-5") }}Abmelden</button></form>
+      <p class="pb-2 text-center text-xs text-muted">SpoolDesk · <a class="underline" href="https://github.com/tech-kev/spooldesk" target="_blank" rel="noopener">GitHub</a></p>
+    </div>
+  </template>
+</div>
+{% endblock %}

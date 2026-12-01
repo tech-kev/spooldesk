@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block content %}
+<div x-data="labelPage()" x-cloak class="space-y-4">
+
+  <section class="card flex items-center gap-4 p-4">
+    <div class="grid size-12 shrink-0 place-items-center rounded-2xl bg-amber-500/15 text-amber-500">{{ icon("tag", "size-7") }}</div>
+    <div class="min-w-0 flex-1">
+      <p class="font-bold">Spulen beschriften</p>
+      <p class="text-sm text-muted">
+        <span x-text="queue.length"></span> offen<template x-if="done.length"><span> · <span x-text="done.length"></span> erledigt</span></template>
+        <template x-if="ids.length"><span> · aus Import</span></template>
+      </p>
+    </div>
+    <a href="/beschriften" class="btn btn-ghost btn-sm" x-show="ids.length">Alle zeigen</a>
+  </section>
+
+  {# Aktuelle Spule #}
+  <template x-if="current">
+    <section class="card overflow-hidden" id="labelNumber">
+      <div class="flex items-center gap-4 p-4">
+        <div class="swatch size-16 rounded-2xl" :style="swatch(current)"></div>
+        <div class="min-w-0 flex-1">
+          <p class="truncate text-lg font-bold" x-text="spoolTitle(current)"></p>
+          <p class="text-sm text-muted"><span x-text="current.vendor"></span> · Spule #<span x-text="current.id"></span></p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" @click="skip()" aria-label="Schließen">{{ icon("x", "size-5") }}</button>
+      </div>
+      <div class="border-t border-line p-4">
+        <label class="label" for="labelInput">Nummer <template x-if="suggested"><span>(Vorschlag: <span x-text="suggested"></span>)</span></template></label>
+        <div class="flex items-center gap-2">
+          <button type="button" class="btn btn-secondary size-16 text-2xl" @click="number = Math.max(1, (number || 1) - 1)" aria-label="minus">−</button>
+          <input id="labelInput" type="number" inputmode="numeric" min="1" class="input h-16 flex-1 text-center text-4xl font-black tabular-nums" x-model.number="number">
+          <button type="button" class="btn btn-secondary size-16 text-2xl" @click="number = (number || 0) + 1" aria-label="plus">+</button>
+        </div>
+        <p class="mt-2 text-xs text-muted">Diese Nummer auf Tag und Beutel schreiben.</p>
+
+        <label class="mt-4 flex items-center justify-between gap-3 rounded-xl border border-line bg-card2 px-4 py-3">
+          <span><span class="font-semibold">Noch verpackt</span><span class="block text-xs text-muted">Tag kommt mit in den Karton</span></span>
+          <button type="button" class="toggle" :class="packed && 'toggle-on'" @click="packed = !packed"><span class="toggle-knob"></span></button>
+        </label>
+
+        <template x-if="conflict">
+          <div class="mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4">
+            <p class="font-semibold text-amber-600 dark:text-amber-300">Nummer <span x-text="number"></span> ist schon vergeben an:</p>
+            <div class="mt-3 flex items-center gap-3">
+              <div class="swatch size-10 rounded-lg" :style="swatch(conflict)"></div>
+              <div class="min-w-0 text-sm">
+                <p class="truncate font-semibold" x-text="spoolTitle(conflict)"></p>
+                <p class="text-muted"><span x-text="conflict.state_label"></span> · <span x-text="fmtWeight(conflict.remaining_weight)"></span></p>
+              </div>
+            </div>
+            <button type="button" class="btn btn-danger mt-4 w-full" @click="save(false, true)">Alte Spule archivieren und Nummer übernehmen</button>
+          </div>
+        </template>
+
+        <div class="mt-5 grid gap-2">
+          <button type="button" class="btn btn-primary h-14 text-base" :disabled="busy || !(number > 0) || !scaleOnline" @click="save(true)">
+            {{ icon("nfc") }}Speichern &amp; Tag schreiben
+          </button>
+          <p class="text-center text-xs text-amber-500" x-show="!scaleOnline">Waage offline – Tag schreiben nicht möglich. Nummer kannst du trotzdem speichern.</p>
+          <button type="button" class="btn btn-secondary" :disabled="busy || !(number > 0)" @click="save(false)">
+            {{ icon("check", "size-5") }}<span x-text="saved ? 'Ohne Tag weiter' : 'Nur Nummer speichern'"></span>
+          </button>
+        </div>
+      </div>
+    </section>
+  </template>
+
+  {# Warteschlange #}
+  <section>
+    <h2 class="mb-2 text-sm font-bold uppercase tracking-wide text-muted" x-show="queue.length">Unbeschriftete Spulen</h2>
+    <template x-if="loading"><div class="card p-8 text-center text-muted">Lade …</div></template>
+    <template x-if="!loading && !queue.length && !current">
+      <div class="card grid place-items-center gap-2 p-10 text-center">
+        <span class="grid size-14 place-items-center rounded-full bg-emerald-500/15 text-emerald-500">{{ icon("check", "size-8") }}</span>
+        <p class="font-bold" x-text="done.length ? 'Alles beschriftet!' : 'Keine unbeschrifteten Spulen'"></p>
+        <p class="text-sm text-muted">Neue Spulen kommen über den <a href="/import" class="text-accent underline">KI-Import</a> oder direkt in Spoolman dazu.</p>
+      </div>
+    </template>
+    <div class="grid gap-2">
+      <template x-for="s in queue" :key="s.id">
+        <button type="button" class="card flex w-full min-w-0 items-center gap-3 p-3 text-left transition"
+                :class="current && current.id === s.id ? 'border-accent ring-2 ring-accent/30' : ''" @click="select(s)">
+          <span class="swatch size-12 rounded-xl" :style="swatch(s)"></span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate font-semibold" x-text="spoolTitle(s)"></span>
+            <span class="block truncate text-sm text-muted"><span x-text="s.vendor"></span><template x-if="s.location_invalid"><span> · Ort „<span x-text="s.location"></span>“</span></template></span>
+          </span>
+          <span class="badge state-unbeschriftet">wählen</span>
+        </button>
+      </template>
+    </div>
+  </section>
+
+  <template x-if="done.length">
+    <section>
+      <h2 class="mb-2 text-sm font-bold uppercase tracking-wide text-muted">Erledigt</h2>
+      <div class="flex flex-wrap gap-2">
+        <template x-for="s in done" :key="s.id">
+          <span class="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-sm">
+            <span class="swatch size-4 rounded-full" :style="swatch(s)"></span>
+            <span class="font-bold" x-text="'#' + s.number"></span>
+            <span class="text-muted" x-text="s.name"></span>
+            <span class="text-emerald-500" x-show="s.nfc_id">{{ icon("nfc", "size-4") }}</span>
+          </span>
+        </template>
+      </div>
+    </section>
+  </template>
+</div>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "_auth_layout.html" %}
+{% block subtitle %}Erster Start – lege dein Passwort fest.{% endblock %}
+{% block form %}
+<input type="text" name="username" value="spooldesk" autocomplete="username" class="hidden" aria-hidden="true">
+<label class="label" for="password">Passwort (min. 8 Zeichen)</label>
+<input id="password" name="password" type="password" class="input" autocomplete="new-password" minlength="8" required autofocus>
+<label class="label mt-1" for="password2">Passwort wiederholen</label>
+<input id="password2" name="password2" type="password" class="input" autocomplete="new-password" minlength="8" required>
+<button class="btn btn-primary mt-2 h-14 text-base">Passwort speichern</button>
+<p class="text-xs text-muted">Es gibt nur einen Benutzer. Das Passwort wird ausschließlich als Argon2-Hash gespeichert.</p>
+{% endblock %}

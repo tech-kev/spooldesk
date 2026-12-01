@@ -1,0 +1,13 @@
+services:
+  spooldesk:
+    image: ghcr.io/tech-kev/spooldesk:latest
+    container_name: spooldesk
+    ports:
+      - '8218:5000'
+    restart: always
+    volumes:
+      - '/srv/mergerfs/maindrive/AppData/websites/spoolam-tools/logs:/app/logs'
+      - '/srv/mergerfs/maindrive/AppData/websites/spoolam-tools/data:/app/data'
+    environment:
+      SPOOLMAN_URL: http://192.168.0.198:7912  # optional, nur Startwert
+      TZ: Europe/Berlin
