@@ -25,6 +25,8 @@ def ctx_of(request: Request):
 
 
 def spoolman_error(exc: SpoolmanError) -> HTTPException:
+    if exc.status == 404:
+        return HTTPException(status_code=404, detail="Spule nicht in Spoolman gefunden")
     return HTTPException(status_code=502, detail=str(exc))
 
 

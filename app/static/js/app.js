@@ -121,8 +121,8 @@ function diffLines(e) {
   return lines;
 }
 
-function toast(message, type = "info") {
-  if (window.Alpine) Alpine.store("toast").show(message, type);
+function toast(message, type = "info", ms = 4500) {
+  if (window.Alpine) Alpine.store("toast").show(message, type, ms);
 }
 
 // Aktionen, die von mehreren Seiten aus genutzt werden
@@ -165,6 +165,29 @@ const actions = {
     return Alpine.store("writer").start(s, opts);
   },
   details(s) { Alpine.store("detail").show(s.id); },
+  // Nach dem Vergeben einer Nummer: zum Tag-Schreiben auffordern. Bei einer Übernahme zeigt der
+  // vorhandene Tag noch auf die archivierte Spule und MUSS neu beschrieben werden.
+  async promptTag(s, { takeover = false } = {}) {
+    const num = s.number ? "#" + s.number : "";
+    if (!Alpine.store("status").scale.online) {
+      toast(takeover
+        ? `Wichtig: Der Tag ${num} zeigt noch auf die archivierte Spule. Bitte neu beschreiben, sobald die Waage an ist (Details → Tag schreiben).`
+        : `Spule ${num} hat noch keinen Tag – später über „Tag schreiben“ nachholen (Waage offline).`, "warn", 9000);
+      return null;
+    }
+    const ok = await Alpine.store("confirm").ask({
+      title: takeover ? `Tag ${num} jetzt neu beschreiben?` : `Tag für ${num} schreiben?`,
+      message: takeover
+        ? `Der vorhandene Tag mit der Nummer ${s.number} gehört noch zur archivierten Spule. Leg ihn auf die Waage und beschreibe ihn für ${spoolTitle(s)}.`
+        : `${spoolTitle(s)} hat noch keinen NFC-Tag. Tag jetzt auf die Waage legen und beschreiben?`,
+      confirmText: "Tag schreiben", cancelText: "Später",
+    });
+    if (!ok) {
+      if (takeover) toast(`Achtung: Tag ${num} zeigt weiterhin auf die archivierte Spule.`, "warn", 7000);
+      return null;
+    }
+    return actions.writeTag(s);
+  },
 };
 
 // ------------------------------------------------------------------ Stores
@@ -281,6 +304,9 @@ document.addEventListener("alpine:init", () => {
         toast(`Nummer ${this.number} gespeichert`, "success");
         window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.data.spool }));
         this.close(r.data.spool);
+        if (r.data.archived_conflict || !r.data.spool.nfc_id) {
+          actions.promptTag(r.data.spool, { takeover: !!r.data.archived_conflict });
+        }
       } catch (e) { toast(e.message, "error"); } finally { this.busy = false; }
     },
   });
@@ -376,7 +402,7 @@ document.addEventListener("alpine:init", () => {
 
 function scalePage() {
   return {
-    spool: null, loading: false, loadedFor: null, timers: [],
+    spool: null, stale: null, loading: false, loadedFor: null, timers: [],
     init() {
       this.sync(Alpine.store("status").scale);
       window.addEventListener("scale-status", (ev) => this.sync(ev.detail.now, ev.detail.prev));
@@ -396,14 +422,31 @@ function scalePage() {
           this.timers = [3000, 7000, 12000].map((ms) => setTimeout(() => this.load(tag.spool_id, true), ms));
         }
       } else if (tag.state !== "spool" && !(now && now.job)) {
-        this.spool = null; this.loadedFor = null;
+        this.spool = null; this.stale = null; this.loadedFor = null;
       }
     },
     async load(id, quiet = false) {
       if (!quiet) this.loading = true;
       try {
-        const r = await api("GET", `/api/spools/${id}`);
-        if (this.tag.state === "spool" && this.tag.spool_id === id) { this.spool = r.spool; this.loadedFor = id; }
+        const r = await api("GET", `/api/spools/${id}`, undefined, { raw: true });
+        if (!(this.tag.state === "spool" && this.tag.spool_id === id)) return;
+        if (r.status === 404) {
+          this.spool = null; this.loadedFor = id; this.stale = { id, spool: null, successor: null };
+          return;
+        }
+        if (!r.ok) throw new Error((r.data && r.data.detail) || `Fehler ${r.status}`);
+        if (r.data.spool.archived) {
+          // Tag zeigt auf eine archivierte Spule → evtl. hat eine neue Spule die Nummer übernommen
+          const old = r.data.spool;
+          let successor = null;
+          if (old.number) {
+            const list = await api("GET", `/api/spools?q=${old.number}`);
+            successor = list.spools.find((s) => s.number === old.number && !s.archived) || null;
+          }
+          this.spool = null; this.loadedFor = id; this.stale = { id, spool: old, successor };
+          return;
+        }
+        this.stale = null; this.spool = r.data.spool; this.loadedFor = id;
       } catch (e) {
         if (!quiet) toast(e.message, "error");
       } finally { this.loading = false; }
@@ -458,6 +501,7 @@ function labelPage() {
     busy: false, loading: true, done: [], saved: false,
     async init() {
       await this.loadQueue();
+      if (this.ids.length && this.queue.length) this.select(this.queue[0]);
       window.addEventListener("spool-updated", (ev) => {
         if (this.current && ev.detail && ev.detail.id === this.current.id) this.current = ev.detail;
       });
@@ -465,18 +509,28 @@ function labelPage() {
     async loadQueue() {
       this.loading = true;
       try {
-        const r = await api("GET", "/api/spools?state=unbeschriftet");
-        let list = r.spools;
-        if (this.ids.length) list = list.filter((s) => this.ids.includes(s.id)).sort((a, b) => this.ids.indexOf(a.id) - this.ids.indexOf(b.id));
+        let list;
+        if (this.ids.length) {
+          // Gezielt gewählte Spulen: alles, dem Nummer oder Tag fehlt
+          const r = await api("GET", "/api/spools?state=unbeschriftet,verpackt,im_einsatz");
+          list = r.spools.filter((s) => this.ids.includes(s.id) && (!s.number || !s.nfc_id))
+            .sort((a, b) => this.ids.indexOf(a.id) - this.ids.indexOf(b.id));
+        } else {
+          list = (await api("GET", "/api/spools?state=unbeschriftet")).spools;
+        }
         this.queue = list.filter((s) => !this.done.some((d) => d.id === s.id));
       } catch (e) { toast(e.message, "error"); } finally { this.loading = false; }
     },
     get scaleOnline() { return Alpine.store("status").scale.online; },
     async select(s) {
-      this.current = s; this.conflict = null; this.saved = false;
+      this.current = s; this.conflict = null; this.saved = !!s.number;
       this.packed = s.has_packed_flag ? s.packed : true;
-      this.number = null; this.suggested = null;
-      try { const r = await api("GET", "/api/next-number"); this.suggested = r.next_number; this.number = r.next_number; } catch (e) { toast(e.message, "error"); }
+      this.number = s.number || null; this.suggested = null;
+      try {
+        const r = await api("GET", "/api/next-number");
+        this.suggested = r.next_number;
+        if (!this.number) this.number = r.next_number;
+      } catch (e) { toast(e.message, "error"); }
       this.$nextTick(() => { const el = document.getElementById("labelNumber"); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); });
     },
     async save(withTag, archiveConflict = false) {
@@ -499,6 +553,9 @@ function labelPage() {
           if (!r.ok) throw new Error((r.data && r.data.detail) || "Speichern fehlgeschlagen");
           this.current = r.data.spool; this.conflict = null; this.saved = true;
           toast(`Nummer ${this.number} gespeichert`, "success");
+          if (r.data.archived_conflict && !withTag) {
+            toast(`Wichtig: Der Tag ${this.number} zeigt noch auf die archivierte Spule – bitte neu beschreiben.`, "warn", 9000);
+          }
         }
         if (withTag) {
           const res = await actions.writeTag(this.current, { packed: this.packed });

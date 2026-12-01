@@ -69,8 +69,45 @@
     </section>
   </template>
 
-  <template x-if="tag.state === 'spool' && !spool">
+  <template x-if="tag.state === 'spool' && !spool && !stale">
     <section class="card p-8 text-center text-muted">Lade Spule #<span x-text="tag.spool_id"></span> …</section>
+  </template>
+
+  {# Tag zeigt auf eine archivierte oder gelöschte Spule (Tag wurde wiederverwendet, aber nicht neu beschrieben) #}
+  <template x-if="tag.state === 'spool' && stale">
+    <section class="card border-amber-500/50 p-5">
+      <div class="flex items-start gap-3">
+        <div class="grid size-12 shrink-0 place-items-center rounded-2xl bg-amber-500/15 text-amber-500">{{ icon("warn", "size-7") }}</div>
+        <div class="min-w-0">
+          <p class="text-lg font-bold">Veralteter Tag</p>
+          <p class="text-sm text-muted" x-show="stale.spool">
+            Dieser Tag gehört noch zur <b>archivierten</b> Spule <span x-text="stale.spool && stale.spool.number ? '#' + stale.spool.number : ''"></span>
+            (<span x-text="stale.spool ? spoolTitle(stale.spool) : ''"></span>, Spoolman-ID <span x-text="stale.id"></span>). Er muss neu beschrieben werden.
+          </p>
+          <p class="text-sm text-muted" x-show="!stale.spool">Die Spule mit der Spoolman-ID <span x-text="stale.id"></span> gibt es nicht mehr. Der Tag muss neu beschrieben werden.</p>
+        </div>
+      </div>
+      <template x-if="stale.successor">
+        <div class="mt-4 rounded-2xl border border-line bg-card2 p-3">
+          <p class="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Neue Spule mit dieser Nummer</p>
+          <div class="flex items-center gap-3">
+            <div class="swatch grid size-12 place-items-center rounded-xl" :style="swatch(stale.successor)">
+              <span class="rounded-md bg-black/45 px-1 text-sm font-black text-white" x-text="stale.successor.number"></span>
+            </div>
+            <div class="min-w-0">
+              <p class="truncate font-semibold" x-text="spoolTitle(stale.successor)"></p>
+              <p class="text-sm text-muted"><span x-text="stale.successor.vendor"></span> · Spule <span x-text="stale.successor.id"></span></p>
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary mt-3 h-14 w-full text-base" @click="actions.writeTag(stale.successor)" :disabled="!$store.status.scale.online">
+            {{ icon("nfc") }}Tag für diese Spule neu schreiben
+          </button>
+        </div>
+      </template>
+      <button type="button" class="btn btn-secondary mt-3 w-full" @click="writeForUnknown()" :disabled="!$store.status.scale.online">
+        {{ icon("tag", "size-5") }}<span x-text="stale.successor ? 'Andere Spule wählen' : 'Tag für eine Spule beschreiben'"></span>
+      </button>
+    </section>
   </template>
 
   {# Unbekannter / leerer Tag #}

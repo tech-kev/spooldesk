@@ -311,3 +311,10 @@ def test_build_content_image_and_text():
     assert parts[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
     with pytest.raises(importer.ImportError_):
         importer.build_content([("x.zip", "application/zip", b"PK")], "")
+
+
+async def test_missing_spool_returns_404(app_env):
+    http, _, _ = app_env
+    await setup_login(http)
+    r = await http.get("/api/spools/999")
+    assert r.status_code == 404

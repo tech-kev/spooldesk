@@ -23,8 +23,8 @@
 
 {# ----------------------------------------------------------------- Nummer ändern #}
 <div x-data x-cloak>
-  <div class="sheet-backdrop" x-show="$store.numberDlg.open" x-transition.opacity @click="$store.numberDlg.close()"></div>
-  <div class="sheet" x-show="$store.numberDlg.open" x-transition>
+  <div class="sheet-backdrop z-[57]" x-show="$store.numberDlg.open" x-transition.opacity @click="$store.numberDlg.close()"></div>
+  <div class="sheet z-[58]" x-show="$store.numberDlg.open" x-transition>
     <template x-if="$store.numberDlg.spool">
       <div>
         <div class="flex items-center gap-3">
@@ -119,6 +119,12 @@
           </div>
           <button type="button" class="btn btn-ghost btn-sm -mr-2 -mt-1" @click="$store.detail.close()" aria-label="Schließen">{{ icon("x") }}</button>
         </div>
+        <template x-if="!s.archived && (!s.number || !s.nfc_id)">
+          <a :href="'/beschriften?ids=' + s.id" class="btn btn-primary mt-5 h-14 w-full text-base">
+            {{ icon("tag") }}Beschriftung starten
+            <span class="hidden text-sm font-medium opacity-80 sm:inline" x-text="!s.number ? '(Nummer + Tag)' : '(Tag fehlt)'"></span>
+          </a>
+        </template>
         <dl class="mt-5 grid grid-cols-2 gap-3 text-sm">
           <div class="rounded-xl bg-card2 p-3"><dt class="text-muted">Restgewicht</dt><dd class="text-lg font-bold tabular-nums" x-text="fmtWeight(s.remaining_weight)"></dd></div>
           <div class="rounded-xl bg-card2 p-3"><dt class="text-muted">Spoolman-ID</dt><dd class="text-lg font-bold tabular-nums" x-text="'#' + s.id"></dd></div>
@@ -164,8 +170,8 @@
 
 {# ----------------------------------------------------------------- Spule wählen #}
 <div x-data x-cloak>
-  <div class="sheet-backdrop" x-show="$store.picker.open" x-transition.opacity @click="$store.picker.close(null)"></div>
-  <div class="sheet" x-show="$store.picker.open" x-transition>
+  <div class="sheet-backdrop z-[57]" x-show="$store.picker.open" x-transition.opacity @click="$store.picker.close(null)"></div>
+  <div class="sheet z-[58]" x-show="$store.picker.open" x-transition>
     <h2 class="text-lg font-bold" x-text="$store.picker.title"></h2>
     <p class="text-sm text-muted" x-text="$store.picker.hint"></p>
     <div class="relative mt-4">

@@ -9,7 +9,7 @@
       <p class="font-bold">Spulen beschriften</p>
       <p class="text-sm text-muted">
         <span x-text="queue.length"></span> offen<template x-if="done.length"><span> · <span x-text="done.length"></span> erledigt</span></template>
-        <template x-if="ids.length"><span> · aus Import</span></template>
+        <template x-if="ids.length"><span> · ausgewählt</span></template>
       </p>
     </div>
     <a href="/beschriften" class="btn btn-ghost btn-sm" x-show="ids.length">Alle zeigen</a>
@@ -69,7 +69,7 @@
 
   {# Warteschlange #}
   <section>
-    <h2 class="mb-2 text-sm font-bold uppercase tracking-wide text-muted" x-show="queue.length">Unbeschriftete Spulen</h2>
+    <h2 class="mb-2 text-sm font-bold uppercase tracking-wide text-muted" x-show="queue.length" x-text="ids.length ? 'Zu beschriften' : 'Unbeschriftete Spulen'"></h2>
     <template x-if="loading"><div class="card p-8 text-center text-muted">Lade …</div></template>
     <template x-if="!loading && !queue.length && !current">
       <div class="card grid place-items-center gap-2 p-10 text-center">
@@ -85,7 +85,7 @@
           <span class="swatch size-12 rounded-xl" :style="swatch(s)"></span>
           <span class="min-w-0 flex-1">
             <span class="block truncate font-semibold" x-text="spoolTitle(s)"></span>
-            <span class="block truncate text-sm text-muted"><span x-text="s.vendor"></span><template x-if="s.location_invalid"><span> · Ort „<span x-text="s.location"></span>“</span></template></span>
+            <span class="block truncate text-sm text-muted"><template x-if="s.number"><span x-text="'#' + s.number + ' · Tag fehlt · '"></span></template><span x-text="s.vendor"></span><template x-if="s.location_invalid"><span> · Ort „<span x-text="s.location"></span>“</span></template></span>
           </span>
           <span class="badge state-unbeschriftet">wählen</span>
         </button>
