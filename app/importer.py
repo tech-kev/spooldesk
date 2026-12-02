@@ -29,8 +29,10 @@ Regeln:
 - material: Grundmaterial in Großbuchstaben, z. B. "PLA", "PETG", "ABS", "TPU", "PLA-CF", "PETG-CF", "ASA".
 - product_line: Produktlinie/Variante ohne Material, z. B. "Basic", "Matte", "Silk+", "Translucent", \
 "Sparkle", "Galaxy", "HF", "Tough+" – leer, wenn keine.
-- color_name: Farbname exakt wie im Dokument, möglichst Englisch wie beim Hersteller (z. B. "Jade White", \
-"Charcoal"). Keinen Farbcode erfinden.
+- color_name: Farbname exakt wie im Dokument (z. B. "Jade-Weiß", "Schwarz"). Keinen Farbcode erfinden.
+- color_name_en: offizieller englischer Farbname des Herstellers, falls bekannt – bei Bambu Lab z. B.
+  10100 → "Jade White", 10101 → "Black", 10103 → "Gray", Matte 11101 → "Charcoal"; ohne Produktlinie im Namen;
+  sonst null.
 - quantity: Anzahl Spulen/Refills dieser Position (ganze Zahl ≥ 1).
 - weight_g: Nettogewicht Filament pro Spule in Gramm (z. B. 1000), sonst null.
 - unit_price: Einzelpreis pro Stück, wie im Dokument angegeben (brutto), sonst null. NICHT den Zeilenbetrag.
@@ -51,6 +53,7 @@ ITEM_SCHEMA = {
         "material": {"type": "string"},
         "product_line": {"type": ["string", "null"]},
         "color_name": {"type": "string"},
+        "color_name_en": {"type": ["string", "null"]},
         "quantity": {"type": "integer"},
         "weight_g": {"type": ["number", "null"]},
         "unit_price": {"type": ["number", "null"]},
@@ -59,7 +62,7 @@ ITEM_SCHEMA = {
         "article_number": {"type": ["string", "null"]},
         "is_refill": {"type": ["boolean", "null"]},
     },
-    "required": ["vendor", "material", "product_line", "color_name", "quantity", "weight_g", "unit_price",
+    "required": ["vendor", "material", "product_line", "color_name", "color_name_en", "quantity", "weight_g", "unit_price",
                  "line_total", "price", "article_number", "is_refill"],
     "additionalProperties": False,
 }
@@ -81,6 +84,8 @@ class ImportItem(BaseModel):
     material: str = Field(min_length=1, max_length=64)
     product_line: str | None = None
     color_name: str = Field(min_length=1, max_length=128)
+    color_name_en: str | None = Field(default=None, max_length=128)
+    color_name_doc: str | None = None  # Farbname wie im Dokument, falls color_name auf Englisch umgestellt wurde
     quantity: int = Field(ge=1, le=200)
     weight_g: float | None = Field(default=None, gt=0, le=20000)
     unit_price: float | None = Field(default=None, ge=0)
@@ -90,7 +95,8 @@ class ImportItem(BaseModel):
     article_number: str | None = None
     is_refill: bool | None = None
 
-    @field_validator("vendor", "material", "color_name", "product_line", "article_number", mode="before")
+    @field_validator("vendor", "material", "color_name", "color_name_en", "product_line", "article_number",
+                     mode="before")
     @classmethod
     def _strip(cls, value: Any) -> Any:
         if isinstance(value, str):
@@ -233,7 +239,7 @@ async def analyze(*, api_key: str, model: str, files: list[tuple[str, str, bytes
             except (KeyError, IndexError, TypeError):
                 content = ""
             try:
-                result = compute_unit_prices(ImportResult.model_validate(_extract_json(content)))
+                result = english_colors(compute_unit_prices(ImportResult.model_validate(_extract_json(content))))
                 if not result.items:
                     log.info("KI-Import: keine Positionen erkannt")
                 return result
@@ -270,13 +276,79 @@ def norm_material(material: str | None) -> str:
     return m
 
 
-def name_candidates(item: dict) -> list[str]:
-    color = item.get("color_name") or ""
+# Deutsche Farbwörter → englische Herstellernamen (Spoolman/SpoolmanDB führen Bambu-Farben englisch)
+COLOR_WORDS_DE_EN = {
+    "schwarz": "Black", "weiß": "White", "weiss": "White", "grau": "Gray", "silber": "Silver", "gold": "Gold",
+    "rot": "Red", "blau": "Blue", "grün": "Green", "gruen": "Green", "gelb": "Yellow", "orange": "Orange",
+    "braun": "Brown", "beige": "Beige", "lila": "Purple", "violett": "Purple", "rosa": "Pink", "pink": "Pink",
+    "türkis": "Turquoise", "tuerkis": "Turquoise", "magenta": "Magenta", "cyan": "Cyan", "bronze": "Bronze",
+    "kupfer": "Copper", "kupferbraun": "Copper Brown", "jade": "Jade", "elfenbein": "Ivory", "elfenbeinweiß": "Ivory White",
+    "dunkelgrau": "Dark Gray", "hellgrau": "Light Gray", "dunkelblau": "Dark Blue", "hellblau": "Light Blue",
+    "dunkelrot": "Dark Red", "dunkelgrün": "Dark Green", "hellgrün": "Light Green", "dunkelbraun": "Dark Brown",
+    "hellbraun": "Light Brown", "marineblau": "Marine Blue", "kürbisorange": "Pumpkin Orange",
+    "sonnenblumengelb": "Sunflower Yellow", "durchsichtig": "Translucent", "durchsichtiges": "Translucent",
+    "transparent": "Clear", "klar": "Clear", "metallic": "Metallic", "eisengrau": "Iron Gray",
+}
+
+
+def translate_color(name: str | None) -> str | None:
+    """Übersetzt einen deutschen Farbnamen wortweise ("Jade-Weiß" → "Jade White"); None, wenn nichts übersetzt wurde."""
+    if not name:
+        return None
+    words = re.split(r"[\s\-_/]+", name.strip())
+    out, changed = [], False
+    for word in words:
+        if not word:
+            continue
+        en = COLOR_WORDS_DE_EN.get(word.lower())
+        if en:
+            changed = changed or en.lower() != word.lower()
+            out.append(en)
+        else:
+            out.append(word[:1].upper() + word[1:])
+    return " ".join(out) if changed else None
+
+
+def is_bambu(vendor: str | None) -> bool:
+    return "bambu" in norm(vendor)
+
+
+def english_colors(result: "ImportResult") -> "ImportResult":
+    """Bambu Lab: Farbname auf den englischen Herstellernamen umstellen (Original bleibt in color_name_doc)."""
+    for item in result.items:
+        if not is_bambu(item.vendor):
+            continue
+        en = item.color_name_en or translate_color(item.color_name)
+        if en and norm(en) != norm(item.color_name):
+            item.color_name_doc = item.color_name
+            item.color_name = en
+    return result
+
+
+def color_variants(item: dict) -> list[str]:
+    """Farbnamen, mit denen gesucht wird – englischer Herstellername zuerst."""
+    seen, out = set(), []
+    names = [item.get("color_name_en"), item.get("color_name")]
+    if is_bambu(item.get("vendor")):
+        names.insert(1, translate_color(item.get("color_name")))
+    names.append(item.get("color_name_doc"))
+    for name in names:
+        if name and norm(name) not in seen:
+            seen.add(norm(name))
+            out.append(name.strip())
+    return out
+
+
+def _line(item: dict) -> str:
     line = (item.get("product_line") or "").strip()
+    return "" if norm(line) in ("", "basic", "standard", "refill") else line
+
+
+def name_candidates(item: dict) -> list[str]:
+    line = _line(item)
     cands = []
-    if line and norm(line) not in ("basic", "standard", "refill"):
-        cands.append(f"{line} {color}")
-    cands.append(color)
+    for color in color_variants(item):
+        cands += [f"{line} {color}", color] if line else [color]
     return [c for c in cands if c.strip()]
 
 
@@ -284,16 +356,16 @@ def name_score(item: dict, name: str) -> float:
     target = norm(name)
     if not target:
         return 0.0
-    cands = name_candidates(item)
+    line = _line(item)
     best = 0.0
-    for idx, cand in enumerate(cands):
-        c = norm(cand)
-        score = 1.0 if c == target else difflib.SequenceMatcher(None, c, target).ratio()
+    for color in color_variants(item):
         # Hat die Position eine Produktlinie (Matte, Silk+ …), ist der reine Farbname nur ein schwacher
         # Treffer – sonst landet "Silk+ Gold" beim Basic-"Gold".
-        if len(cands) > 1 and idx > 0:
-            score *= 0.8
-        best = max(best, score)
+        options = [(f"{line} {color}", 1.0), (color, 0.8)] if line else [(color, 1.0)]
+        for cand, weight in options:
+            c = norm(cand)
+            score = 1.0 if c == target else difflib.SequenceMatcher(None, c, target).ratio()
+            best = max(best, score * weight)
     return best
 
 
@@ -454,6 +526,19 @@ async def _density_for(client: SpoolmanClient, material: str) -> float:
     return 1.24
 
 
+async def _backfill_article_number(client: SpoolmanClient, filament: dict, article_number: str | None) -> None:
+    """Trägt die Artikelnummer aus dem Import am Filament nach, wenn dort noch keine steht (nie überschreiben)."""
+    number = (article_number or "").strip()[:64]
+    if not number or (filament.get("article_number") or "").strip():
+        return
+    try:
+        updated = await client.update_filament(filament["id"], {"article_number": number})
+        filament["article_number"] = updated.get("article_number", number)
+        log.info("Artikelnummer %s an Filament #%s nachgetragen", number, filament["id"])
+    except Exception as exc:  # noqa: BLE001 – Spulen trotzdem anlegen
+        log.warning("Artikelnummer an Filament #%s nicht gesetzt: %s", filament["id"], exc)
+
+
 async def commit(positions: list[CommitPosition], client: SpoolmanClient) -> list[dict]:
     """Legt fehlende Hersteller/Filamente an (ohne Duplikate) und erzeugt je Stück eine Spule."""
     await client.ensure_verpackt_field()
@@ -516,6 +601,8 @@ async def commit(positions: list[CommitPosition], client: SpoolmanClient) -> lis
                 filament = await client.create_filament({k: v for k, v in data.items() if v is not None})
                 filaments.append(filament)
                 log.info("Filament neu angelegt: %s %s %s (#%s)", pos.vendor, pos.material, pos.name, filament["id"])
+
+        await _backfill_article_number(client, filament, pos.article_number)
 
         for _ in range(pos.quantity):
             spool_data: dict[str, Any] = {"filament_id": filament["id"],

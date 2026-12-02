@@ -170,6 +170,9 @@ class SpoolmanClient:
     async def create_filament(self, data: dict) -> dict:
         return await self.request("POST", "/filament", json=data)
 
+    async def update_filament(self, filament_id: int, data: dict) -> dict:
+        return await self.request("PATCH", f"/filament/{int(filament_id)}", json=data)
+
     async def external_filaments(self) -> list[dict]:
         if self._external_cache and time.monotonic() - self._external_cache[0] < 3600:
             return self._external_cache[1]

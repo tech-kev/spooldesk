@@ -236,7 +236,13 @@ Persistente Daten: `data/` (SQLite: Einstellungen, Sessions, Verlauf, letzter Sp
 - **KI-Import:** OpenRouter mit `response_format: json_schema` (strict), Antwort mit Pydantic validiert, bei ungültiger
   Antwort genau ein zweiter Versuch mit Fehlermeldung. Farb-Hex kommt nie aus dem Foto, sondern aus Spoolman bzw.
   SpoolmanDB; neue Filamente ohne DB-Treffer bleiben ohne Farbe. Gibt es eine Produktlinie (Matte, Silk+, HF …), zählt
-  der reine Farbname nur abgewertet, damit „Silk+ Gold“ nicht beim Basic-„Gold“ landet. **Preis pro Spule:** Die KI liefert
+  der reine Farbname nur abgewertet, damit „Silk+ Gold“ nicht beim Basic-„Gold“ landet. **Artikelnummer zuerst:** Stimmen
+  Hersteller und Artikelnummer überein, gewinnt dieses Filament vor jedem Namensvergleich. Fehlt am Filament noch eine
+  Nummer, trägt der Import sie beim Anlegen nach (eine vorhandene wird nie überschrieben). **Englische Farbnamen:**
+  Die KI liefert zusätzlich den offiziellen englischen Herstellernamen (z. B. Bambu 10101 → „Black“); bei Bambu Lab
+  übersetzt eine Wortliste deutsche Farben als Rückfallebene („Jade-Weiß“ → „Jade White“). Für Bambu wird der
+  englische Name angezeigt und für neue Filamente verwendet, der Name aus der Rechnung steht darunter; andere Hersteller
+  behalten ihre Namen. **Preis pro Spule:** Die KI liefert
   Einzelpreis, Zeilenbetrag und einen Bestellrabatt ohne Zeilenbezug; SpoolDesk rechnet selbst: Zeilenbetrag ÷ Menge
   hat Vorrang (enthält Zeilenrabatte), ein als Einzelpreis eingetragener Zeilenbetrag wird erkannt und geteilt, ein
   Bestellrabatt (z. B. Gutschein) wird anteilig nach Positionswert verteilt. Die UI zeigt „3 × 12,37 € = 37,11 €“ und

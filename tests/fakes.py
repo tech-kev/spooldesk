@@ -125,6 +125,10 @@ class FakeSpoolman:
                     return ok(copy.deepcopy(self.patch(sid, body)))
             if path == "/filament" and method == "GET":
                 return ok([copy.deepcopy(f) for f in self.filaments.values()])
+            if path.startswith("/filament/") and method == "PATCH":
+                fid = int(path.split("/")[2])
+                self.filaments[fid].update(body)
+                return ok(copy.deepcopy(self.filaments[fid]))
             if path == "/filament" and method == "POST":
                 vendor = self.vendors[body.pop("vendor_id")]
                 fid = self._next["filament"]

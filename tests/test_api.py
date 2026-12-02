@@ -404,3 +404,73 @@ def test_order_discount_distributed_proportionally():
 def test_missing_prices_stay_empty_and_legacy_price_field():
     r = importer.compute_unit_prices(_result([_it(2), _it(2, price=12.5)]))
     assert r.items[0].price is None and r.items[1].price == 12.5
+
+
+# --- Artikelnummer & englische Farbnamen ------------------------------------------
+
+def test_translate_color():
+    assert importer.translate_color("Jade-Weiß") == "Jade White"
+    assert importer.translate_color("Schwarz") == "Black"
+    assert importer.translate_color("Durchsichtiges Hellblau") == "Translucent Light Blue"
+    assert importer.translate_color("Black") is None  # schon englisch
+
+
+def _bambu(color, en=None, article=None, line="Basic", material="PLA"):
+    return {"vendor": "Bambu Lab", "material": material, "product_line": line, "color_name": color,
+            "color_name_en": en, "quantity": 1, "weight_g": 1000, "article_number": article}
+
+
+BAMBU_FILAMENTS = [
+    {"id": 13, "name": "Black", "material": "PLA", "vendor": {"name": "Bambu Lab"}, "weight": 1000, "article_number": "10101"},
+    {"id": 7, "name": "Jade White", "material": "PLA", "vendor": {"name": "Bambu Lab"}, "weight": 1000},
+    {"id": 8, "name": "Silber", "material": "PLA", "vendor": {"name": "Material4Print"}, "weight": 1000},
+]
+
+
+def test_article_number_match_wins_even_with_german_color():
+    c = importer.match_item(_bambu("Schwarz", article="10101"), BAMBU_FILAMENTS, [])["choice"]
+    assert c["kind"] == "existing" and c["filament_id"] == 13
+
+
+def test_german_bambu_color_matches_english_spoolman_name():
+    c = importer.match_item(_bambu("Jade-Weiß", article="10100"), BAMBU_FILAMENTS, [])["choice"]
+    assert c["kind"] == "existing" and c["filament_id"] == 7  # über Übersetzung, Nummer fehlt noch
+    c = importer.match_item(_bambu("Weiß Jade", en="Jade White"), BAMBU_FILAMENTS, [])["choice"]
+    assert c["filament_id"] == 7  # englischer KI-Name hat Vorrang
+
+
+def test_other_vendors_keep_german_names():
+    item = {"vendor": "Material4Print", "material": "PLA", "product_line": None, "color_name": "Silber",
+            "color_name_en": "Silver", "quantity": 1, "weight_g": 1000}
+    c = importer.match_item(item, BAMBU_FILAMENTS, [])["choice"]
+    assert c["kind"] == "existing" and c["filament_id"] == 8
+
+
+def test_english_colors_only_for_bambu():
+    r = importer.ImportResult.model_validate({"items": [
+        _bambu("Schwarz", en="Black"), _bambu("Grau"),
+        {"vendor": "Material4Print", "material": "PLA", "color_name": "Silber", "color_name_en": "Silver", "quantity": 1},
+    ]})
+    importer.english_colors(r)
+    assert [(i.color_name, i.color_name_doc) for i in r.items] == [("Black", "Schwarz"), ("Gray", "Grau"),
+                                                                     ("Silber", None)]
+    new = importer.match_item(r.items[1].model_dump(), [], [])["choice"]
+    assert new["kind"] == "new" and new["name"] == "Gray"
+
+
+async def test_commit_backfills_article_number_but_never_overwrites(app_env):
+    http, fake, _ = app_env
+    await setup_login(http)
+    f1 = fake.add_filament("Jade White", "PLA")
+    f2 = fake.add_filament("Black", "PLA", article_number="10101")
+    positions = [
+        {"kind": "existing", "filament_id": f1["id"], "quantity": 1, "article_number": "10100"},
+        {"kind": "existing", "filament_id": f2["id"], "quantity": 1, "article_number": "99999"},
+    ]
+    r = await http.post("/api/import/commit", json={"confirm": True, "positions": positions})
+    assert r.status_code == 200, r.text
+    assert fake.filaments[f1["id"]]["article_number"] == "10100"
+    assert fake.filaments[f2["id"]]["article_number"] == "10101"
+    # Nächster Import findet das Filament jetzt direkt über die Nummer
+    c = importer.match_item(_bambu("Jade-Weiß", article="10100"), list(fake.filaments.values()), [])["choice"]
+    assert c["filament_id"] == f1["id"] and c["score"] > 1

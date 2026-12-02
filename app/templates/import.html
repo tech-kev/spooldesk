@@ -85,7 +85,8 @@
               <div><label class="label">Hersteller</label><input class="input" x-model="p.item.vendor" @input="p.dirty = true"></div>
               <div><label class="label">Material</label><input class="input" x-model="p.item.material" @input="p.dirty = true"></div>
               <div><label class="label">Produktlinie</label><input class="input" x-model="p.item.product_line" @input="p.dirty = true" placeholder="Basic, Matte …"></div>
-              <div><label class="label">Farbname</label><input class="input" x-model="p.item.color_name" @input="p.dirty = true"></div>
+              <div><label class="label">Farbname</label><input class="input" x-model="p.item.color_name" @input="p.dirty = true; p.item.color_name_en = null; p.item.color_name_doc = null">
+                <p class="mt-1 text-xs text-muted" x-show="p.item.color_name_doc" x-text="'Rechnung: ' + p.item.color_name_doc"></p></div>
               <div><label class="label">Menge</label><input class="input" type="number" min="1" inputmode="numeric" x-model.number="p.item.quantity"></div>
               <div><label class="label">Gewicht (g)</label><input class="input" type="number" min="1" inputmode="numeric" x-model.number="p.item.weight_g" @input="p.dirty = true"></div>
               <div><label class="label">Preis / Spule</label><input class="input" type="number" step="0.01" min="0" inputmode="decimal" x-model="p.item.price">
