@@ -20,6 +20,7 @@ class FakeSpoolman:
     def __init__(self, extra_mode: str = "merge") -> None:
         self.extra_mode = extra_mode
         self.fields = [{"key": "nfc_id", "name": "NFC ID", "field_type": "text", "entity_type": "spool", "order": 1}]
+        self.filament_fields: list[dict] = []
         self.vendors: dict[int, dict] = {1: {"id": 1, "name": "Bambu Lab", "empty_spool_weight": 250.0,
                                              "external_id": "Bambu Lab", "extra": {}}}
         self.filaments: dict[int, dict] = {}
@@ -28,6 +29,7 @@ class FakeSpoolman:
         self.materials = [{"material": "PLA", "density": 1.24}, {"material": "PETG", "density": 1.27}]
         self.requests: list[tuple[str, str, Any]] = []
         self.listeners: list = []  # Callbacks für Events (simuliert den WebSocket)
+        self.filament_listeners: list = []  # Callbacks für Filament-Events (WebSocket /api/v1/filament)
         self._next = {"spool": 1, "filament": 1, "vendor": 2}
 
     # --- Hilfen ------------------------------------------------------------
@@ -64,6 +66,24 @@ class FakeSpoolman:
         event = {"type": etype, "resource": "spool", "date": "2026-01-01T00:00:00Z", "payload": copy.deepcopy(spool)}
         for cb in list(self.listeners):
             cb(event)
+
+    def patch_filament(self, fid: int, data: dict) -> dict:
+        """Wie Spoolman 0.22.1 (database/filament.py:update): ``extra`` ersetzt ALLE Extra-Felder."""
+        filament = self.filaments[fid]
+        if "extra" in data:
+            keys = {f["key"] for f in self.filament_fields}
+            unknown = set(data["extra"]) - keys
+            if unknown:
+                raise ValueError(f"Unknown extra field {sorted(unknown)[0]}.")
+        filament.update(copy.deepcopy(data))
+        for spool in self.spools.values():
+            if spool["filament"]["id"] == fid:
+                spool["filament"] = filament
+        event = {"type": "updated", "resource": "filament", "date": "2026-01-01T00:00:00Z",
+                 "payload": copy.deepcopy(filament)}
+        for cb in list(self.filament_listeners):
+            cb(event)
+        return filament
 
     def patch(self, sid: int, data: dict) -> dict:
         spool = self.spools[sid]
@@ -106,6 +126,13 @@ class FakeSpoolman:
                 key = path.rsplit("/", 1)[1]
                 self.fields.append({"key": key, "entity_type": "spool", **body})
                 return ok(self.fields)
+            if path == "/field/filament" and method == "GET":
+                return ok(self.filament_fields)
+            if path.startswith("/field/filament/") and method == "POST":
+                key = path.rsplit("/", 1)[1]
+                self.filament_fields = [f for f in self.filament_fields if f["key"] != key]
+                self.filament_fields.append({"key": key, "entity_type": "filament", **body})
+                return ok(self.filament_fields)
             if path == "/spool" and method == "GET":
                 archived = request.url.params.get("allow_archived") == "true"
                 return ok([copy.deepcopy(s) for s in self.spools.values() if archived or not s["archived"]])
@@ -147,8 +174,7 @@ class FakeSpoolman:
                 return ok(copy.deepcopy(self.filaments[fid]))
             if path.startswith("/filament/") and method == "PATCH":
                 fid = int(path.split("/")[2])
-                self.filaments[fid].update(body)
-                return ok(copy.deepcopy(self.filaments[fid]))
+                return ok(copy.deepcopy(self.patch_filament(fid, body)))
             if path == "/filament" and method == "POST":
                 if not (body.get("density", 0) > 0 and body.get("diameter", 0) > 0):
                     return httpx.Response(422, json={"message": "density/diameter required"})

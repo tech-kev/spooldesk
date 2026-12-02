@@ -51,6 +51,14 @@
             <p class="mt-1 font-mono text-sm" x-text="spool.color_hex ? '#' + spool.color_hex : 'unbekannt'"></p>
           </div>
         </div>
+        <template x-if="stock && stock.filament_id === spool.filament_id">
+          <a :href="'/bestand/' + stock.filament_id" class="mt-3 flex items-center gap-2 rounded-xl border border-line px-3 py-2 text-sm" :class="stockClass()">
+            {{ icon("stack", "size-5 shrink-0") }}
+            <span class="min-w-0 flex-1"><span class="font-semibold" x-text="'Bestand ' + (stock.name || stock.label) + ': '"></span><span class="tabular-nums whitespace-nowrap" x-text="stock.stock_label"></span>
+              <span class="badge mt-1 flex w-fit" :class="STOCK_STATUS_CLASS[stock.status]" x-show="stock.core && stock.status === 'low'">unter Mindestbestand</span>
+              <span class="badge mt-1 flex w-fit" :class="STOCK_STATUS_CLASS[stock.status]" x-show="stock.core && stock.status === 'ordered'">bestellt</span></span>
+          </a>
+        </template>
         <p class="mt-2 text-xs text-muted">Das Gewicht schickt FilaMan selbst an Spoolman, sobald es stabil ist (&gt; 5 g). Die Anzeige aktualisiert sich automatisch.</p>
         <div class="mt-4 grid gap-2">
           <template x-if="spool.state === 'verpackt'">

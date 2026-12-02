@@ -30,6 +30,7 @@ NAV = [
     ("spulen", "/spulen", "Spulen"),
     ("beschriften", "/beschriften", "Beschriften"),
     ("import", "/import", "Import"),
+    ("bestand", "/bestand", "Bestand"),
 ]
 
 
@@ -111,6 +112,21 @@ async def label_page(request: Request):
 @router.get("/leerspule", response_class=HTMLResponse)
 async def empty_reel_page(request: Request):
     return render(request, "emptyreel.html", "leerspule", "Leerspule anlegen")
+
+
+@router.get("/bestand", response_class=HTMLResponse)
+async def stock_page(request: Request):
+    return render(request, "stock.html", "bestand", "Bestand")
+
+
+@router.get("/bestand/{filament_id}", response_class=HTMLResponse)
+async def stock_detail_page(request: Request, filament_id: int):
+    return render(request, "stock_detail.html", "bestand", "Sorte", filament_id=filament_id)
+
+
+@router.get("/bestellung", response_class=HTMLResponse)
+async def order_page(request: Request):
+    return render(request, "order.html", "bestellung", "Bestellung")
 
 
 @router.get("/import", response_class=HTMLResponse)

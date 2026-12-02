@@ -15,8 +15,10 @@ from . import auth, config, logic
 from .db import Database
 from .events import EventBus
 from .logging_setup import setup_logging
+from .services.filament_ws import FilamentWatcher
 from .services.inventory import InventoryService
 from .services.reels import ReelService
+from .services.reorder import ReorderService
 from .services.scale import ScaleService
 from .services.spoolman_ws import SpoolmanWatcher
 from .services.telegram import TelegramService
@@ -40,6 +42,8 @@ class Context:
     inventory: InventoryService
     reels: ReelService
     telegram: TelegramService
+    reorder: ReorderService
+    filaments: FilamentWatcher
 
 
 async def build_context(db_path=None, *, start_services: bool = True, **overrides) -> Context:
@@ -70,10 +74,24 @@ async def build_context(db_path=None, *, start_services: bool = True, **override
     reels = ReelService(spoolman, settings, db)
     telegram = TelegramService(settings, db, bus, spoolman, inventory, **overrides.get("telegram_kwargs", {}))
     watcher.add_measurement_listener(telegram.on_measurement)
+    watcher.add_scale_listener(telegram.on_scale_touch)
+    watcher.add_listener(telegram.on_spool_event)
     settings.on_change(telegram.on_settings_change)
-    ctx = Context(db, settings, bus, tracker, spoolman, watcher, scale, inventory, reels, telegram)
+    reorder = ReorderService(settings, db, bus, spoolman, telegram, inventory,
+                             placeholder_id=lambda: reels.placeholder_id)
+    telegram.reorder = reorder
+    watcher.add_listener(reorder.on_spool_event)
+    watcher.add_scale_listener(reorder.on_scale_touch)
+    watcher.add_connect_listener(reorder.on_connect)
+    inventory.add_finish_listener(reorder.on_inventory_finished)
+    settings.on_change(reorder.on_settings_change)
+    filaments = FilamentWatcher(spoolman, **overrides.get("filament_watcher_kwargs", {}))
+    filaments.add_listener(reorder.on_filament_event)
+    settings.on_change(lambda keys: filaments.reconnect_now() if "spoolman_url" in keys else None)
+    ctx = Context(db, settings, bus, tracker, spoolman, watcher, scale, inventory, reels, telegram, reorder, filaments)
     if start_services:
         await watcher.start()
+        await filaments.start()
         await scale.start()
         await telegram.start()
     return ctx
@@ -82,7 +100,9 @@ async def build_context(db_path=None, *, start_services: bool = True, **override
 async def shutdown_context(ctx: Context) -> None:
     await ctx.telegram.stop()
     await ctx.scale.stop()
+    await ctx.filaments.stop()
     await ctx.watcher.stop()
+    await ctx.reorder.drain()
     await ctx.spoolman.close()
     await ctx.db.close()
 
@@ -135,11 +155,12 @@ def create_app(ctx_factory=None) -> FastAPI:
         response.headers.setdefault("X-Frame-Options", "DENY")
         return response
 
-    from .routes import api, inventory_api, pages
+    from .routes import api, inventory_api, pages, stock_api
 
     app.include_router(pages.router)
     app.include_router(api.router)
     app.include_router(inventory_api.router)
+    app.include_router(stock_api.router)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz():

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% macro order_card(kind) %}
+<article class="card overflow-hidden">
+  <div class="flex items-start gap-3 p-3">
+    <div class="swatch size-14 rounded-2xl" :style="swatch(i)"></div>
+    <div class="min-w-0 flex-1">
+      <p class="font-semibold" x-text="i.label"></p>
+      <p class="text-sm"><span class="text-muted">Bestand</span> <b class="tabular-nums" :class="i.stock_g <= 0 && 'text-rose-600 dark:text-rose-400'" x-text="i.stock_label"></b></p>
+      <p class="text-sm"><span class="text-muted">Mindestbestand</span> <span class="tabular-nums" x-text="i.min_label"></span></p>
+      <p class="mt-1 text-base font-bold text-rose-600 dark:text-rose-400"><span class="text-sm font-medium text-muted">Vorschlag</span> <span x-text="i.suggestion_label"></span>
+        <span class="text-sm font-medium text-muted" x-show="i.suggestion && i.price != null" x-text="'· ca. ' + fmtPrice(i.suggestion * i.price)"></span></p>
+      <div class="mt-1 flex items-center gap-1 text-sm" x-show="i.article_number">
+        <span class="text-muted">Art.-Nr.</span> <span class="font-mono font-semibold" x-text="i.article_number"></span>
+        <button type="button" class="btn btn-ghost min-h-8 px-2" @click="copyText(i.article_number, 'Artikelnummer kopiert')" title="Artikelnummer kopieren">{{ icon("copy", "size-4") }}</button>
+      </div>
+      {% if kind == "ordered" %}<p class="text-xs text-muted" x-show="i.ordered_at" x-text="'bestellt am ' + fmtDate(i.ordered_at)"></p>{% endif %}
+    </div>
+  </div>
+  <div class="flex gap-1 border-t border-line px-2 py-1.5">
+    {% if kind == "low" %}
+    <button type="button" class="btn btn-ghost btn-sm text-accent" @click="mark(i)">{{ icon("cart", "size-5") }}Bestellt</button>
+    {% else %}
+    <button type="button" class="btn btn-ghost btn-sm" @click="reopen(i)">Bestellung zurücknehmen</button>
+    {% endif %}
+    <a class="btn btn-ghost btn-sm ml-auto" :href="'/bestand/' + i.filament_id">{{ icon("stack", "size-5") }}Bestand</a>
+  </div>
+</article>
+{% endmacro %}
+{% block content %}
+<div x-data="orderPage()" x-cloak class="space-y-4">
+  <section class="card p-4" x-show="summary">
+    <p class="text-xs font-semibold uppercase tracking-wide text-muted">Nachkaufen</p>
+    <p class="mt-1 text-lg font-bold" x-text="summary && summary.sorts ? summaryText() : 'Alles im Soll'"></p>
+    <p class="text-sm text-muted" x-show="summary && summary.price != null">
+      Geschätzt <b class="text-fg" x-text="fmtPrice(summary && summary.price)"></b>
+      <span x-show="summary && summary.price_partial">(nicht für alle Sorten ist ein Preis hinterlegt)</span>
+    </p>
+    <p class="mt-1 text-xs text-muted">Knapp = im Stammsortiment und Bestand unter dem Mindestbestand. Sortiert nach Fehlmenge.</p>
+  </section>
+
+  <template x-if="loading && !summary"><div class="card p-8 text-center text-muted">Lade …</div></template>
+  <template x-if="!loading && !low.length && !ordered.length">
+    <div class="card p-8 text-center text-muted">Keine knappen Sorten. Stammsortiment und Mindestbestand legst du unter <a href="/bestand" class="font-semibold text-accent">Bestand</a> fest.</div>
+  </template>
+
+  <div class="grid gap-3">
+    <template x-for="i in low" :key="i.filament_id">{{ order_card("low") }}</template>
+  </div>
+
+  <template x-if="ordered.length">
+    <div>
+      <h2 class="mb-2 mt-2 text-sm font-bold uppercase tracking-wide text-muted">Bestellt</h2>
+      <div class="grid gap-3 opacity-90">
+        <template x-for="i in ordered" :key="i.filament_id">{{ order_card("ordered") }}</template>
+      </div>
+    </div>
+  </template>
+</div>
+{% endblock %}

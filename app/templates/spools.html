@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_filters.html" import filterbar %}
 {% block content %}
 <div x-data="spoolsPage()" x-cloak>
   <div class="relative">
@@ -14,6 +15,8 @@
       </button>
     </template>
   </div>
+  {{ filterbar("spools") }}
+  <p class="mt-2 text-sm text-muted" x-show="flt.activeCount() && spools.length"><span x-text="shown.length"></span> von <span x-text="spools.length"></span> Spulen (Filter aktiv)</p>
   <p class="mt-2 text-sm text-muted" x-show="nextNumber">Nächste freie Nummer: <span class="font-bold text-fg" x-text="nextNumber"></span></p>
   <p class="mt-1 flex items-center gap-1.5 text-sm text-muted" x-show="reels.length">{{ icon("reel", "size-4 shrink-0") }}<span>Leerspulen frei: <span class="font-semibold text-fg" x-text="reelSummary(reels)"></span></span></p>
 
@@ -21,10 +24,10 @@
     <template x-if="loading && !spools.length">
       <div class="card p-8 text-center text-muted">Lade Spulen …</div>
     </template>
-    <template x-if="!loading && !spools.length">
+    <template x-if="!loading && !shown.length">
       <div class="card p-8 text-center text-muted">Keine Spulen gefunden.</div>
     </template>
-    <template x-for="s in spools" :key="s.id">
+    <template x-for="s in shown" :key="s.id">
       <article class="card overflow-hidden">
         <button type="button" class="flex w-full min-w-0 items-center gap-4 p-3 text-left" @click="actions.details(s)">
           <div class="swatch grid size-16 place-items-center rounded-2xl" :style="swatch(s)">
@@ -56,6 +59,10 @@
           <button type="button" class="btn btn-ghost btn-sm" @click="actions.writeTag(s)" :class="!$store.status.scale.online && 'opacity-40'">{{ icon("nfc", "size-5") }}Tag</button>
           <button type="button" class="btn btn-ghost btn-sm" @click="actions.number(s)">{{ icon("hash", "size-5") }}Nummer</button>
           <button type="button" class="btn btn-ghost btn-sm text-rose-500" @click="actions.archive(s)">{{ icon("archive", "size-5") }}Archiv</button>
+          <a class="btn btn-ghost btn-sm ml-auto whitespace-nowrap" x-show="s.filament_id && !s.placeholder" :href="'/bestand/' + s.filament_id">→ Bestand dieser Sorte</a>
+        </div>
+        <div class="flex border-t border-line px-2 py-1.5" x-show="s.archived && !s.is_empty_reel_free && s.filament_id && !s.placeholder">
+          <a class="btn btn-ghost btn-sm ml-auto whitespace-nowrap" :href="'/bestand/' + s.filament_id">→ Bestand dieser Sorte</a>
         </div>
       </article>
     </template>

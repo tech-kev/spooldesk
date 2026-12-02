@@ -1,0 +1,81 @@
+{% from "_icons.html" import icon %}
+{#
+  Gemeinsame Filterleiste (Bestand + Spulen). Erwartet im Alpine-Scope ``flt`` (createFilters) und ein Array
+  ``items`` (Ausdruck), aus dem Hersteller/Material-Optionen kommen. Seitenspezifische Filter per {% call %}.
+  ``extra_count``: JS-Ausdruck für zusätzliche aktive Filter der Seite, ``reset``: JS-Ausdruck zum Zurücksetzen.
+#}
+{% macro filterbar(items, extra_count="0", reset="flt.reset()") %}
+<div class="card mt-3 overflow-hidden">
+  <button type="button" class="flex w-full items-center gap-2 px-4 py-3 text-left font-semibold" @click="flt.open = !flt.open"
+          :aria-expanded="flt.open">
+    {{ icon("funnel", "size-5") }}Filter
+    <span class="rounded-full bg-accent px-2 text-xs leading-5 text-accent-fg tabular-nums"
+          x-show="flt.activeCount() + ({{ extra_count }})" x-text="flt.activeCount() + ({{ extra_count }})"></span>
+    <span class="ml-auto text-muted transition" :class="flt.open && 'rotate-90'">{{ icon("chevron-right", "size-5") }}</span>
+  </button>
+  <div class="space-y-4 border-t border-line p-4" x-show="flt.open" x-transition>
+    {% if caller %}{{ caller() }}{% endif %}
+    <div x-show="flt.options({{ items }}, 'vendor').length">
+      <p class="label">Hersteller</p>
+      <div class="flex flex-wrap gap-2">
+        <template x-for="v in flt.options({{ items }}, 'vendor')" :key="v">
+          <button type="button" class="chip min-h-9 px-3" :class="flt.vendors.includes(v) && 'chip-active'" @click="flt.toggle(flt.vendors, v)" x-text="v"></button>
+        </template>
+      </div>
+    </div>
+    <div x-show="flt.options({{ items }}, 'material').length">
+      <p class="label">Material</p>
+      <div class="flex flex-wrap gap-2">
+        <template x-for="m in flt.options({{ items }}, 'material')" :key="m">
+          <button type="button" class="chip min-h-9 px-3" :class="flt.materials.includes(m) && 'chip-active'" @click="flt.toggle(flt.materials, m)" x-text="m"></button>
+        </template>
+      </div>
+    </div>
+    {# Dynamische Filter je Extrafeld (Feldtyp aus Spoolman) #}
+    <div class="grid gap-4 sm:grid-cols-2" x-show="flt.fields.length">
+      <template x-for="f in flt.fields" :key="f.key">
+        <div class="min-w-0">
+          <p class="label"><span x-text="f.label"></span><span class="text-xs" x-show="f.unit" x-text="' (' + f.unit + ')'"></span></p>
+          <template x-if="f.filter === 'bool'">
+            <div class="grid grid-cols-3 gap-1 rounded-xl border border-line bg-card2 p-1 text-sm">
+              <template x-for="o in [['', 'egal'], ['yes', 'ja'], ['no', 'nein']]" :key="o[0]">
+                <button type="button" class="rounded-lg py-2 font-semibold" :class="flt.ex[f.key].bool === o[0] ? 'bg-card text-fg shadow' : 'text-muted'"
+                        @click="flt.ex[f.key].bool = o[0]; flt.save()" x-text="o[1]"></button>
+              </template>
+            </div>
+          </template>
+          <template x-if="f.filter === 'choice'">
+            <div class="flex flex-wrap gap-2">
+              <template x-for="c in f.choices" :key="c">
+                <button type="button" class="chip min-h-9 px-3" :class="flt.ex[f.key].values.includes(c) && 'chip-active'"
+                        @click="flt.toggle(flt.ex[f.key].values, c)" x-text="flt.choiceLabel(f, c)"></button>
+              </template>
+            </div>
+          </template>
+          <template x-if="f.filter === 'number' || f.filter === 'range'">
+            <div>
+              <div class="flex items-center gap-2">
+                <input class="input min-h-10 min-w-0" inputmode="decimal" placeholder="von" x-model="flt.ex[f.key].min" @change="flt.save()">
+                <span class="text-muted">–</span>
+                <input class="input min-h-10 min-w-0" inputmode="decimal" placeholder="bis" x-model="flt.ex[f.key].max" @change="flt.save()">
+              </div>
+              <p class="mt-1 text-xs text-muted" x-show="f.filter === 'range'">Bereich überschneidet von–bis</p>
+            </div>
+          </template>
+          <template x-if="f.filter === 'text'">
+            <input class="input min-h-10 min-w-0" placeholder="enthält …" x-model="flt.ex[f.key].text" @change="flt.save()">
+          </template>
+          <template x-if="f.filter === 'date'">
+            <div class="flex items-center gap-2">
+              <input class="input min-h-10 min-w-0" type="date" x-model="flt.ex[f.key].from" @change="flt.save()">
+              <span class="text-muted">–</span>
+              <input class="input min-h-10 min-w-0" type="date" x-model="flt.ex[f.key].to" @change="flt.save()">
+            </div>
+          </template>
+        </div>
+      </template>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm w-full" @click="{{ reset }}" x-show="flt.activeCount() + ({{ extra_count }})">Filter zurücksetzen</button>
+  </div>
+</div>
+{% endmacro %}

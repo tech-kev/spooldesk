@@ -1,11 +1,14 @@
-"""Telegram-Bot: fragt nach, ob eine fast leere Spule nach dem Wiegen archiviert werden soll.
+"""Telegram-Bot: fragt nach, ob eine fast leere Spule nach dem Wiegen archiviert werden soll (Leer-Frage), ob eine
+als verpackt markierte, gewogene Spule ausgepackt ist (Auspack-Frage), und verschickt Nachkauf-Meldungen
+(Logik in services/reorder.py).
 
 - Long Polling über getUpdates (nur callback_query), kein Webhook, kein offener Port. Offset in den Settings.
 - Läuft wie Waage und Spoolman mit Backoff (5 s → max. 60 s, ohne Log-Spam); Neustart bei Änderung von
   Token, Chat-ID oder Aktiv-Schalter, ohne Token oder bei "aus" gestoppt.
 - HTTP 409 bei getUpdates = Webhook aktiv oder ein anderer Poller mit demselben Token → klare Statusmeldung.
 - Auslöser ist ausschließlich eine Waagen-Messung (Hook im SpoolmanWatcher). callback_data enthält nur ein
-  zufälliges Token + Aktionskürzel; die Zuordnung steht in der Tabelle telegram_prompt.
+  zufälliges Token + Aktionskürzel; die Zuordnung steht in der Tabelle telegram_prompt (Spalte ``kind``:
+  empty = Leer-Frage, unpack = Auspack-Frage) bzw. für Nachkauf-Meldungen in der Tabelle reorder.
 - Der Bot-Token steht in der Request-URL. Er wird nie geloggt (TokenMaskFilter, Fehlermeldungen ohne URL)
   und nie an den Browser gegeben.
 """
@@ -20,7 +23,7 @@ from typing import Any, Callable
 
 import httpx
 
-from .. import logic
+from .. import logic, stock
 from ..db import Database
 from ..events import EventBus
 from ..logging_setup import install_token_filter, mask_secrets
@@ -43,6 +46,13 @@ ACTION_CODES = {"k": ACTION_KEEP, "w": ACTION_GONE, "n": ACTION_NOT_EMPTY}
 ACTION_LABELS = {ACTION_KEEP: "Leer – Leerspule behalten", ACTION_GONE: "Leer – Spule weg",
                  ACTION_NOT_EMPTY: "Noch nicht leer"}
 
+KIND_EMPTY = "empty"
+KIND_UNPACK = "unpack"
+UNPACK_YES = "unpacked"
+UNPACK_NO = "not_unpacked"
+UNPACK_CODES = {"y": UNPACK_YES, "n": UNPACK_NO}
+UNPACK_LABELS = {UNPACK_YES: "Ja, ausgepackt", UNPACK_NO: "Nein"}
+
 
 class TelegramError(Exception):
     def __init__(self, status: int | None, description: str) -> None:
@@ -60,6 +70,20 @@ def prompt_text(spool: dict, threshold: float) -> str:
     head = f"Spule #{number}" if number is not None else f"Spule ohne Nummer (ID {spool.get('id')})"
     return (f"{head} · {logic.label_of(spool)} · noch {fmt_g(spool.get('remaining_weight'))} g "
             f"(Schwelle {threshold:g} g). Komplett leer?")
+
+
+def spool_head(spool: dict) -> str:
+    number = logic.parse_number(spool.get("location"))
+    return f"Spule #{number}" if number is not None else f"Spule ohne Nummer (ID {spool.get('id')})"
+
+
+def unpack_text(spool: dict, before: dict | None) -> str:
+    """Text der Auspack-Frage, z. B. "Spule #49 · … ist als verpackt markiert, gewogen: 985 g (vorher 1.000 g)." """
+    remaining = spool.get("remaining_weight")
+    previous = (before or {}).get("remaining_weight")
+    was = f" (vorher {stock.fmt_g(previous)})" if isinstance(previous, (int, float)) else ""
+    return (f"{spool_head(spool)} · {logic.label_of(spool)} ist als verpackt markiert, gewogen: "
+            f"{stock.fmt_g(remaining if isinstance(remaining, (int, float)) else None)}{was}. Ausgepackt?")
 
 
 def describe_error(exc: TelegramError) -> str:
@@ -93,6 +117,7 @@ class TelegramService:
         self._started = False
         self._lock = asyncio.Lock()
         self._background: set[asyncio.Task] = set()
+        self.reorder = None  # ReorderService: beantwortet Tipps auf Nachkauf-Meldungen
 
     # --- Konfiguration & Status --------------------------------------------------------
     @property
@@ -111,6 +136,14 @@ class TelegramService:
     def active(self) -> bool:
         """Fragen werden nur gestellt, wenn Telegram aktiv und vollständig konfiguriert ist."""
         return self.settings.telegram_enabled and bool(self.token) and bool(self.chat_id)
+
+    @property
+    def unpack_active(self) -> bool:
+        return self.active and self.settings.telegram_unpack_enabled
+
+    @property
+    def reorder_active(self) -> bool:
+        return self.active and self.settings.telegram_reorder_enabled
 
     def status(self) -> dict:
         return {"enabled": self.settings.telegram_enabled, "has_token": bool(self.token),
@@ -229,6 +262,11 @@ class TelegramService:
                                                                        or f"HTTP {response.status_code}")))
         return data.get("result")
 
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
     async def send_message(self, text: str, reply_markup: dict | None = None) -> dict:
         payload: dict[str, Any] = {"chat_id": self.chat_id, "text": text}
         if reply_markup:
@@ -273,9 +311,7 @@ class TelegramService:
         damit der Watcher nicht blockiert."""
         if not self.active or after is None:
             return
-        task = asyncio.create_task(self._measured(int(spool_id), after))
-        self._background.add(task)
-        task.add_done_callback(self._background.discard)
+        self._spawn(self._measured(int(spool_id), after))
 
     async def drain(self) -> None:
         """Wartet auf laufende Hintergrund-Aufgaben (für Tests)."""
@@ -285,19 +321,88 @@ class TelegramService:
     async def _measured(self, spool_id: int, spool: dict) -> None:
         async with self._lock:
             # Neue Messung → alte Frage zu dieser Spule ist ungültig
-            for row in await self.db.fetchall("SELECT * FROM telegram_prompt WHERE spool_id = ? AND status = 'open'",
-                                              (spool_id,)):
-                await self._close(row, "replaced", None)
-                await self.edit_message(row["chat_id"], row["message_id"],
-                                        f"{row['text']}\n\n↻ Ersetzt durch neue Messung "
-                                        f"({fmt_g(spool.get('remaining_weight'))} g).")
+            await self._replace_open(spool_id, KIND_EMPTY, spool)
             remaining = spool.get("remaining_weight")
             if spool.get("archived") or not isinstance(remaining, (int, float)) or remaining >= self.threshold:
+                return
+            if logic.is_packed(spool):
+                # Verpackt + gewogen → erst die Auspack-Frage; die Leer-Frage kommt nach "Ja, ausgepackt"
+                log.info("Telegram: Spule %s unter Schwelle, aber als verpackt markiert – keine Leer-Frage", spool_id)
                 return
             if self.inventory is not None and self.inventory.active:
                 log.info("Telegram: Spule %s unter Schwelle, aber Inventur aktiv – keine Frage", spool_id)
                 return
             await self._send_prompt(spool_id, spool, float(remaining))
+
+    async def _replace_open(self, spool_id: int, kind: str, spool: dict) -> None:
+        """Neue Messung → offene Frage dieser Art zu dieser Spule ist ungültig (Nachricht bearbeiten, Buttons weg)."""
+        for row in await self.db.fetchall("SELECT * FROM telegram_prompt WHERE spool_id = ? AND status = 'open' "
+                                          "AND kind = ?", (spool_id, kind)):
+            await self._close(row, "replaced", None)
+            await self.edit_message(row["chat_id"], row["message_id"],
+                                    f"{row['text']}\n\n↻ Ersetzt durch neue Messung "
+                                    f"({fmt_g(spool.get('remaining_weight'))} g).")
+
+    # --- Waagen-Messung an verpackter Spule → Auspack-Frage ------------------------------------
+    async def on_scale_touch(self, spool_id: int, before: dict | None, after: dict | None) -> None:
+        """Hook aus dem SpoolmanWatcher: Waagen-Messung (Gewicht ODER last_used geändert, auch nachträglich
+        zugeordnet). Die Richtung ist egal – verpackte Spulen werden nie im Karton gewogen."""
+        if after is None:
+            return
+        self._spawn(self._touched(int(spool_id), before, after))
+
+    async def _touched(self, spool_id: int, before: dict | None, spool: dict) -> None:
+        async with self._lock:
+            await self._replace_open(spool_id, KIND_UNPACK, spool)
+            if spool.get("archived") or not logic.is_packed(spool) or not self.unpack_active:
+                return
+            if self.inventory is not None and self.inventory.active:
+                # In der Inventur werden verpackte Spulen im Karton gewogen – kein Hinweis aufs Auspacken
+                log.info("Telegram: verpackte Spule %s gewogen, aber Inventur aktiv – keine Auspack-Frage", spool_id)
+                return
+            token = secrets.token_urlsafe(16)
+            text = unpack_text(spool, before)
+            buttons = [[{"text": UNPACK_LABELS[UNPACK_YES], "callback_data": f"{token}:y"},
+                        {"text": UNPACK_LABELS[UNPACK_NO], "callback_data": f"{token}:n"}]]
+            try:
+                message = await self.send_message(text, {"inline_keyboard": buttons})
+            except TelegramError as exc:
+                log.warning("Telegram: Auspack-Frage zu Spule %s nicht gesendet: %s", spool_id, describe_error(exc))
+                return
+            now = self._clock()
+            remaining = spool.get("remaining_weight")
+            previous = (before or {}).get("remaining_weight")
+            await self.db.execute(
+                "INSERT INTO telegram_prompt(token, spool_id, chat_id, message_id, weight, weight_before, text, created, "
+                "status, updated, kind) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)",
+                (token, spool_id, self.chat_id, (message or {}).get("message_id"),
+                 remaining if isinstance(remaining, (int, float)) else None,
+                 previous if isinstance(previous, (int, float)) else None, text, now, now, KIND_UNPACK))
+            await self._history(spool, "prompt_sent", f"Auspack-Frage gestellt (gewogen {stock.fmt_g(remaining)})",
+                                kind="unpack")
+
+    async def on_spool_event(self, etype: str, spool_id: int, before: dict | None, after: dict | None,
+                             source: str) -> None:
+        """Hook aus dem SpoolmanWatcher: Spule anderweitig ausgepackt (z. B. in der UI), archiviert oder gelöscht →
+        offene Auspack-Frage schließen."""
+        if before is None or not logic.is_packed(before):
+            return
+        if after is None:
+            reason = "Spule gelöscht – Frage erledigt."
+        elif after.get("archived"):
+            reason = "Spule archiviert – Frage erledigt."
+        elif not logic.is_packed(after):
+            reason = "✓ Inzwischen ausgepackt – Frage erledigt."
+        else:
+            return
+        self._spawn(self._close_unpack(int(spool_id), reason))
+
+    async def _close_unpack(self, spool_id: int, reason: str) -> None:
+        async with self._lock:
+            for row in await self.db.fetchall("SELECT * FROM telegram_prompt WHERE spool_id = ? AND status = 'open' "
+                                              "AND kind = ?", (spool_id, KIND_UNPACK)):
+                await self._close(row, "done", "closed")
+                await self.edit_message(row["chat_id"], row["message_id"], f"{row['text']}\n\n{reason}")
 
     async def _send_prompt(self, spool_id: int, spool: dict, remaining: float) -> None:
         token = secrets.token_urlsafe(16)
@@ -314,17 +419,17 @@ class TelegramService:
             return
         now = self._clock()
         await self.db.execute(
-            "INSERT INTO telegram_prompt(token, spool_id, chat_id, message_id, weight, text, created, status, updated) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, 'open', ?)",
-            (token, spool_id, self.chat_id, (message or {}).get("message_id"), remaining, text, now, now))
+            "INSERT INTO telegram_prompt(token, spool_id, chat_id, message_id, weight, text, created, status, updated, "
+            "kind) VALUES(?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)",
+            (token, spool_id, self.chat_id, (message or {}).get("message_id"), remaining, text, now, now, KIND_EMPTY))
         await self._history(spool, "prompt_sent", f"Telegram: Frage „Komplett leer?“ gesendet ({fmt_g(remaining)} g)")
 
     async def _close(self, row: dict, status: str, result: str | None) -> None:
         await self.db.execute("UPDATE telegram_prompt SET status = ?, result = ?, updated = ? WHERE token = ?",
                               (status, result, self._clock(), row["token"]))
 
-    async def _history(self, spool: dict, action: str, message: str) -> None:
-        entry = await self.db.add_history(kind="telegram", action=action, source=logic.SOURCE_TELEGRAM,
+    async def _history(self, spool: dict, action: str, message: str, *, kind: str = "telegram") -> None:
+        entry = await self.db.add_history(kind=kind, action=action, source=logic.SOURCE_TELEGRAM,
                                           spool_id=spool.get("id"), number=spool.get("location") or None,
                                           label=logic.label_of(spool), message=message)
         self.bus.publish("history", entry)
@@ -349,11 +454,17 @@ class TelegramService:
             await self.answer_callback(callback_id)
             return
         token, _, code = str(callback.get("data") or "").rpartition(":")
-        action = ACTION_CODES.get(code)
         row = None
-        if token and action:
+        if token:
             row = await self.db.fetchone("SELECT * FROM telegram_prompt WHERE token = ?", (token,))
         if row is None:
+            if token and self.reorder is not None and await self.reorder.handle_callback(callback_id, token, code):
+                return
+            await self.answer_callback(callback_id, "Unbekannte Frage")
+            return
+        kind = row.get("kind") or KIND_EMPTY
+        action = (UNPACK_CODES if kind == KIND_UNPACK else ACTION_CODES).get(code)
+        if action is None:
             await self.answer_callback(callback_id, "Unbekannte Frage")
             return
         if row["status"] != "open":
@@ -361,17 +472,22 @@ class TelegramService:
             return
         if self._clock() - row["created"] > PROMPT_TTL_S:
             await self._close(row, "expired", None)
+            hint = "bitte neu wiegen" if kind == KIND_EMPTY else "beim nächsten Wiegen frage ich wieder"
             await self.edit_message(row["chat_id"], row["message_id"],
-                                    f"{row['text']}\n\n⌛ Frage abgelaufen (älter als 7 Tage) – bitte neu wiegen.")
+                                    f"{row['text']}\n\n⌛ Frage abgelaufen (älter als 7 Tage) – {hint}.")
             await self.answer_callback(callback_id, "Frage abgelaufen")
             return
+        unpacked = None
         async with self._lock:
             row = await self.db.fetchone("SELECT * FROM telegram_prompt WHERE token = ?", (token,))
             if row is None or row["status"] != "open":
                 await self.answer_callback(callback_id, "Diese Frage ist schon erledigt")
                 return
             try:
-                text, short, result = await self._apply(row, action)
+                if kind == KIND_UNPACK:
+                    text, short, result, unpacked = await self._apply_unpack(row, action)
+                else:
+                    text, short, result = await self._apply(row, action)
             except SpoolmanError as exc:
                 log.warning("Telegram: Spoolman-Fehler bei Antwort auf Spule %s: %s", row["spool_id"], exc)
                 await self.answer_callback(callback_id, "Spoolman nicht erreichbar – später nochmal tippen")
@@ -379,6 +495,42 @@ class TelegramService:
             await self._close(row, "done", result)
         await self.edit_message(row["chat_id"], row["message_id"], f"{row['text']}\n\n{text}")
         await self.answer_callback(callback_id, short)
+        if unpacked is not None:
+            await self._empty_check(unpacked)
+
+    async def _apply_unpack(self, row: dict, action: str) -> tuple[str, str, str, dict | None]:
+        """Antwort auf die Auspack-Frage. Liefert (Text, kurze Antwort, Ergebnis-Code, ausgepackte Spule)."""
+        spool_id = row["spool_id"]
+        if action == UNPACK_NO:
+            try:
+                spool = await self.spoolman.get_spool(spool_id)
+                await self._history(spool, "answered", "Auspack-Frage: Nein – bleibt verpackt", kind="unpack")
+            except SpoolmanError:
+                pass
+            return ("Okay, bleibt verpackt – bei der nächsten Messung frage ich wieder.", "Bleibt verpackt",
+                    UNPACK_NO, None)
+        try:
+            spool = await self.spoolman.get_spool(spool_id)
+        except SpoolmanError as exc:
+            if exc.status == 404:
+                return "Spule gibt es in Spoolman nicht mehr – nichts geändert.", "Spule fehlt", "skipped:deleted", None
+            raise
+        if spool.get("archived"):
+            return "Spule ist archiviert – nichts geändert.", "Archiviert", "skipped:archived", None
+        if not logic.is_packed(spool):
+            return "Spule ist bereits ausgepackt – nichts geändert.", "Bereits ausgepackt", "skipped:unpacked", None
+        with self.spoolman.acting_as(logic.SOURCE_TELEGRAM):
+            updated = await self.spoolman.update_spool(spool_id, extra={logic.VERPACKT_KEY: False}, current=spool)
+        await self._history(updated, "answered", "Auspack-Frage: ausgepackt → verpackt = nein", kind="unpack")
+        number = logic.parse_number(updated.get("location"))
+        name = f"#{number}" if number is not None else f"Spule {spool_id}"
+        return f"✓ {name} als ausgepackt markiert", "Ausgepackt", UNPACK_YES, updated
+
+    async def _empty_check(self, spool: dict) -> None:
+        """Nach "Ja, ausgepackt": die bestehende Leer-Prüfung für diese Spule (Leer-Frage wie nach einer Messung)."""
+        if not self.active:
+            return
+        await self._measured(int(spool["id"]), spool)
 
     async def _apply(self, row: dict, action: str) -> tuple[str, str, str]:
         """Führt die Aktion aus. Liefert (Text für die Nachricht, kurze Antwort, Ergebnis-Code)."""

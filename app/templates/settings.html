@@ -88,15 +88,40 @@
         </div>
       </section>
 
+      {# Bestand & Nachkauf #}
+      <section class="card space-y-3 p-4">
+        <h2 class="flex items-center gap-2 font-bold">{{ icon("stack", "size-5") }}Bestand &amp; Nachkauf</h2>
+        <p class="text-sm text-muted">Gilt für Sorten im Stammsortiment ohne eigenen Mindestbestand. Umrechnung über das Spulengewicht (Filament-Feld „weight“), ohne Gewicht 1.000 g pro Spule.</p>
+        <div>
+          <label class="label" for="defaultMin">Standard-Mindestbestand (Spulen)</label>
+          <div class="flex gap-2">
+            <input id="defaultMin" inputmode="decimal" class="input flex-1" x-model="form.default_min_spools">
+            <button type="button" class="btn btn-primary btn-sm h-12" @click="saveDefaultMin()">Speichern</button>
+          </div>
+        </div>
+        <a href="/bestand" class="btn btn-secondary w-full">{{ icon("stack", "size-5") }}Zur Bestandsübersicht</a>
+      </section>
+
       {# Telegram #}
       <section class="card space-y-3 p-4">
         <h2 class="flex items-center gap-2 font-bold">{{ icon("send", "size-5") }}Telegram
           <span class="dot ml-auto" :class="tgDot()" :title="tgStatusText()"></span></h2>
-        <p class="text-sm text-muted">Liegt eine Spule beim Wiegen unter der Schwelle, fragt der Bot nach: „Leer – Leerspule behalten“, „Leer – Spule weg“ oder „Noch nicht leer“.</p>
+        <p class="text-sm text-muted">Liegt eine Spule beim Wiegen unter der Schwelle, fragt der Bot nach: „Leer – Leerspule behalten“, „Leer – Spule weg“ oder „Noch nicht leer“. Dazu – getrennt schaltbar – Nachkauf-Meldungen und die Auspack-Frage.</p>
         <label class="flex items-center justify-between gap-3 rounded-xl border border-line bg-card2 px-4 py-3">
-          <span><span class="font-semibold">Leer-Erkennung aktiv</span><span class="block text-xs text-muted">Long Polling, kein offener Port nötig</span></span>
+          <span><span class="font-semibold">Leer-Erkennung aktiv</span><span class="block text-xs text-muted">Hauptschalter für den Bot · Long Polling, kein offener Port nötig</span></span>
           <button type="button" class="toggle" :class="s.telegram_enabled && 'toggle-on'" @click="toggleTelegram()"><span class="toggle-knob"></span></button>
         </label>
+        <div class="grid gap-2 sm:grid-cols-2" :class="!s.telegram_enabled && 'opacity-60'">
+          <label class="flex items-center justify-between gap-3 rounded-xl border border-line bg-card2 px-4 py-3">
+            <span><span class="font-semibold">Nachkauf-Meldungen</span><span class="block text-xs text-muted">Sorte im Stammsortiment unter Mindestbestand</span></span>
+            <button type="button" class="toggle" :class="s.telegram_reorder_enabled && 'toggle-on'" @click="toggleSetting('telegram_reorder_enabled', 'Nachkauf-Meldungen')"><span class="toggle-knob"></span></button>
+          </label>
+          <label class="flex items-center justify-between gap-3 rounded-xl border border-line bg-card2 px-4 py-3">
+            <span><span class="font-semibold">Auspack-Frage</span><span class="block text-xs text-muted">Verpackte Spule gewogen → „Ausgepackt?“</span></span>
+            <button type="button" class="toggle" :class="s.telegram_unpack_enabled && 'toggle-on'" @click="toggleSetting('telegram_unpack_enabled', 'Auspack-Frage')"><span class="toggle-knob"></span></button>
+          </label>
+        </div>
+        <p class="text-xs text-muted" x-show="!s.telegram_enabled">Nachkauf-Meldungen und Auspack-Frage greifen nur, wenn Telegram aktiv und konfiguriert ist.</p>
         {{ secret("telegram_bot_token", "Bot-Token (von @BotFather)", "123456:ABC…") }}
         <div>
           <label class="label" for="tgChat">Chat-ID</label>

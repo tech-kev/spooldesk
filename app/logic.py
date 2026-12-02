@@ -321,6 +321,7 @@ def summarize(spool: dict, *, free_reel_ids: set[int] | None = None, placeholder
         "last_used": spool.get("last_used"),
         "comment": spool.get("comment") or "",
         "lot_nr": spool.get("lot_nr") or "",
+        "extra": {k: decode_extra(v) for k, v in (spool.get("extra") or {}).items()},
     }
 
 
