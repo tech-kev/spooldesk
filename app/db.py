@@ -21,14 +21,15 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS history (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     ts        REAL NOT NULL,
-    kind      TEXT NOT NULL,          -- spool | scale | spoolman
+    kind      TEXT NOT NULL,          -- spool | scale | spoolman | telegram | inventory | stock | reorder | unpack
     action    TEXT NOT NULL,          -- added | updated | deleted | resync | tag_read | tag_write_ok | ...
     spool_id  INTEGER,
     number    TEXT,
     label     TEXT,
     source    TEXT NOT NULL,          -- scale | tool | other | system
     diff      TEXT,
-    message   TEXT
+    message   TEXT,
+    filament_id INTEGER                -- Sorte bei Bestand/Nachkauf-Ereignissen
 );
 CREATE INDEX IF NOT EXISTS idx_history_ts ON history(ts);
 CREATE INDEX IF NOT EXISTS idx_history_spool ON history(spool_id, ts);
@@ -80,11 +81,33 @@ CREATE TABLE IF NOT EXISTS telegram_prompt (
     text       TEXT,                      -- gesendeter Fragetext (für editMessageText)
     created    REAL NOT NULL,
     status     TEXT NOT NULL DEFAULT 'open',  -- open | done | expired | replaced
-    result     TEXT,                      -- keep_reel | gone | not_empty | skipped:<grund>
-    updated    REAL
+    result     TEXT,                      -- keep_reel | gone | not_empty | unpacked | not_unpacked | skipped:<grund>
+    updated    REAL,
+    kind       TEXT NOT NULL DEFAULT 'empty',  -- empty (Leer-Frage) | unpack (Auspack-Frage)
+    weight_before REAL                    -- Restgewicht vor der Messung (Auspack-Frage)
 );
 CREATE INDEX IF NOT EXISTS idx_telegram_prompt_spool ON telegram_prompt(spool_id, status);
+CREATE TABLE IF NOT EXISTS reorder (
+    filament_id    INTEGER PRIMARY KEY,
+    status         TEXT NOT NULL DEFAULT 'ok',  -- ok | low | ordered
+    notified_at    REAL,                  -- letzte Nachkauf-Meldung per Telegram
+    ordered_at     REAL,
+    telegram_token TEXT,                  -- Token der offenen Nachkauf-Meldung (NULL = keine offen)
+    chat_id        TEXT,
+    message_id     INTEGER,
+    text           TEXT,
+    prompt_created REAL,
+    snoozed        INTEGER NOT NULL DEFAULT 0,  -- "Später": beim nächsten Wiegen erneut melden
+    updated        REAL
+);
 """
+
+# Spalten, die nach der ersten Version dazugekommen sind: (Tabelle, Spalte, Definition)
+MIGRATIONS = (
+    ("telegram_prompt", "kind", "TEXT NOT NULL DEFAULT 'empty'"),
+    ("telegram_prompt", "weight_before", "REAL"),
+    ("history", "filament_id", "INTEGER"),
+)
 
 
 class Database:
@@ -101,7 +124,17 @@ class Database:
         # Im WAL-Modus ist NORMAL sicher gegen Korruption; ohne fsync pro Commit (auf mergerfs/HDD sonst ~1 s je Commit)
         await self._conn.execute("PRAGMA synchronous=NORMAL")
         await self._conn.executescript(SCHEMA)
+        await self._migrate()
         await self._conn.commit()
+
+    async def _migrate(self) -> None:
+        """Fehlende Spalten in bestehenden Datenbanken ergänzen (SQLite: ALTER TABLE … ADD COLUMN)."""
+        for table, column, definition in MIGRATIONS:
+            async with self._conn.execute(f"PRAGMA table_info({table})") as cur:
+                columns = {row[1] for row in await cur.fetchall()}
+            if column not in columns:
+                await self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        await self._conn.execute("CREATE INDEX IF NOT EXISTS idx_history_filament ON history(filament_id, ts)")
 
     async def close(self) -> None:
         if self._conn:
@@ -194,7 +227,8 @@ class Database:
     # --- History ------------------------------------------------------------
     async def add_history(self, *, kind: str, action: str, source: str, spool_id: int | None = None,
                           number: str | None = None, label: str | None = None, diff: dict | None = None,
-                          message: str | None = None, ts: float | None = None) -> dict:
+                          message: str | None = None, ts: float | None = None,
+                          filament_id: int | None = None) -> dict:
         entry = {
             "ts": ts or time.time(),
             "kind": kind,
@@ -205,19 +239,24 @@ class Database:
             "source": source,
             "diff": diff,
             "message": message,
+            "filament_id": filament_id,
         }
         entry["id"] = await self.execute(
-            "INSERT INTO history(ts, kind, action, spool_id, number, label, source, diff, message) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO history(ts, kind, action, spool_id, number, label, source, diff, message, filament_id) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (entry["ts"], kind, action, spool_id, number, label, source,
-             json.dumps(diff) if diff is not None else None, message),
+             json.dumps(diff) if diff is not None else None, message, filament_id),
         )
         return entry
 
     async def query_history(self, *, spool_id: int | None = None, source: str | None = None,
                             kind: str | None = None, since: float | None = None, until: float | None = None,
-                            number: str | None = None, limit: int = 100, offset: int = 0) -> list[dict]:
+                            number: str | None = None, limit: int = 100, offset: int = 0,
+                            filament_id: int | None = None) -> list[dict]:
         where, params = [], []
+        if filament_id is not None:
+            where.append("filament_id = ?")
+            params.append(filament_id)
         if spool_id is not None:
             where.append("spool_id = ?")
             params.append(spool_id)

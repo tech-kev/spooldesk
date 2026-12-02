@@ -67,6 +67,11 @@ class InventoryService:
         # Messungen, die vor der Tag-Meldung ankamen (FilaMan sendet nfcData erst ~3 s nach dem Lesen)
         self._pending: dict[int, tuple[float, dict]] = {}
         self._clock = time.monotonic
+        self._finish_listeners: list = []
+
+    def add_finish_listener(self, callback) -> None:
+        """callback() – async; nach dem Übernehmen/Abschließen oder Abbrechen einer Inventur."""
+        self._finish_listeners.append(callback)
 
     # --- Laden / Zustand ---------------------------------------------------------
     async def load(self) -> None:
@@ -496,6 +501,11 @@ class InventoryService:
         self._cancel_timeout()
         self.card = {"phase": "idle", "ts": time.time()}
         await self.publish()
+        for callback in list(self._finish_listeners):
+            try:
+                await callback()
+            except Exception:  # noqa: BLE001
+                log.exception("Listener nach Inventur-Ende fehlgeschlagen")
 
     # --- Abbrechen ------------------------------------------------------------------------
     async def abort(self, *, reset: bool) -> dict:

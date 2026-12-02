@@ -102,13 +102,19 @@ const ACTION_LABELS = {
   tag_read: "Tag gelesen", tag_write_ok: "Tag geschrieben", tag_write_failed: "Tag schreiben fehlgeschlagen",
   prompt_sent: "Telegram: Frage gesendet", answered: "Telegram: beantwortet",
   connected: "Verbunden", disconnected: "Verbindung weg", field_created: "Extra-Feld angelegt",
+  core_on: "Stammsortiment an", core_off: "Stammsortiment aus", min_changed: "Mindestbestand geändert",
+  extra_changed: "Extrafelder geändert", low: "Unter Mindestbestand", notified: "Nachkauf gemeldet",
+  ordered: "Als bestellt markiert", reopened: "Bestellung zurückgenommen", later: "Nachkauf: später",
+  done: "Nachkauf erledigt",
 };
+const HISTORY_KIND_LABELS = { stock: "Bestand", reorder: "Nachkauf", unpack: "Auspack-Frage" };
 function historyTitle(e) {
   if (e.kind === "spool") {
     const base = ACTION_LABELS[e.action] || e.action;
     return e.message ? `${base} – ${e.message}` : base;
   }
   if (e.kind === "telegram") return e.message || ACTION_LABELS[e.action] || e.action;
+  if (HISTORY_KIND_LABELS[e.kind]) return e.message || ACTION_LABELS[e.action] || e.action;
   const who = e.kind === "scale" ? "Waage" : "Spoolman";
   if (e.action === "connected" || e.action === "disconnected") return e.message || `${who}: ${ACTION_LABELS[e.action]}`;
   return e.message || ACTION_LABELS[e.action] || e.action;
@@ -140,6 +146,120 @@ function diffLines(e) {
 
 function toast(message, type = "info", ms = 4500) {
   if (window.Alpine) Alpine.store("toast").show(message, type, ms);
+}
+
+// ------------------------------------------------------------------ Bestand
+const STOCK_STATUS_CLASS = {
+  ok: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+  low: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+  ordered: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+  inactive: "bg-zinc-500/15 text-zinc-500 dark:text-zinc-400",
+};
+const STOCK_CATEGORIES = [["open", "offen"], ["packed", "verpackt"], ["unlabeled", "unbeschriftet"]];
+function chipText(c) {
+  const parts = [c.number ? "#" + c.number : "ohne Nr."];
+  if (c.category !== "packed" || c.remaining_weight === null) parts.push(c.remaining_weight === null ? "? g" : fmtWeight(c.remaining_weight));
+  parts.push(c.needs_tag ? "Tag fehlt" : c.category_label);
+  return parts.join(" · ");
+}
+function chipClass(c) {
+  return { open: "border-emerald-500/40", packed: "border-sky-500/40", unlabeled: "border-amber-500/40" }[c.category] || "";
+}
+function breakdown(item) {
+  return STOCK_CATEGORIES.filter(([k]) => item.counts[k].n)
+    .map(([k, label]) => `${item.counts[k].n} ${label} (${fmtWeight(item.counts[k].g)})`).join(" · ") || "keine aktiven Spulen";
+}
+// In die Zwischenablage – navigator.clipboard gibt es nur unter HTTPS/localhost, sonst execCommand
+async function copyText(text, label = "Kopiert") {
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (!ok) throw new Error("copy");
+    }
+    toast(`${label}: ${text}`, "success", 2500);
+  } catch (e) { toast("Kopieren nicht möglich – bitte manuell markieren", "warn"); }
+}
+function lsGet(key, fallback) {
+  try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch (e) { return fallback; }
+}
+function lsSet(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} }
+
+// Gemeinsame Filterleiste (Bestand und Spulen): Hersteller, Material und dynamische Filter für alle Extrafelder
+// der Entität aus GET /api/fields/{entity} – neue Felder in Spoolman erscheinen ohne Codeänderung.
+// Items brauchen vendor, material und extra (dekodierte Extra-Werte).
+function createFilters(storageKey, entity) {
+  const saved = lsGet(storageKey, {});
+  return {
+    entity, fields: [], open: false,
+    vendors: saved.vendors || [], materials: saved.materials || [], ex: saved.ex || {},
+    async load() {
+      let fields = [];
+      try { fields = (await api("GET", `/api/fields/${entity}`)).fields.filter((f) => !f.internal); } catch (e) { fields = []; }
+      for (const f of fields) if (!this.ex[f.key]) this.ex[f.key] = this.blank();
+      this.fields = fields;
+    },
+    blank() { return { bool: "", values: [], min: "", max: "", text: "", from: "", to: "" }; },
+    save() { lsSet(storageKey, { vendors: this.vendors, materials: this.materials, ex: this.ex }); },
+    options(items, prop) {
+      return [...new Set(items.map((i) => i[prop]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
+    },
+    toggle(list, value) {
+      const i = list.indexOf(value);
+      if (i >= 0) list.splice(i, 1); else list.push(value);
+      this.save();
+    },
+    choiceLabel(f, c) { return (f.choice_labels && f.choice_labels[c]) || c; },
+    isActive(f) {
+      const x = this.ex[f.key];
+      if (!x) return false;
+      return { bool: !!x.bool, choice: x.values.length > 0, number: x.min !== "" || x.max !== "",
+        range: x.min !== "" || x.max !== "", text: !!x.text.trim(), date: !!(x.from || x.to) }[f.filter] || false;
+    },
+    activeCount() { return this.vendors.length + this.materials.length + this.fields.filter((f) => this.isActive(f)).length; },
+    reset() {
+      this.vendors = []; this.materials = [];
+      for (const f of this.fields) this.ex[f.key] = this.blank();
+      this.save();
+    },
+    matches(item) {
+      if (this.vendors.length && !this.vendors.includes(item.vendor)) return false;
+      if (this.materials.length && !this.materials.includes(item.material)) return false;
+      const extra = item.extra || {};
+      for (const f of this.fields) {
+        if (!this.isActive(f)) continue;
+        const x = this.ex[f.key], v = extra[f.key];
+        const num = (t) => (t === "" || t === null || t === undefined ? null : Number(String(t).replace(",", ".")));
+        if (f.filter === "bool") { if ((x.bool === "yes") !== (v === true)) return false; }
+        else if (f.filter === "choice") {
+          const have = Array.isArray(v) ? v : (v === null || v === undefined ? [] : [v]);
+          if (!have.some((c) => x.values.includes(c))) return false;
+        } else if (f.filter === "number") {
+          if (typeof v !== "number") return false;
+          const lo = num(x.min), hi = num(x.max);
+          if (lo !== null && v < lo) return false;
+          if (hi !== null && v > hi) return false;
+        } else if (f.filter === "range") {
+          // Bereich [a, b] passt, wenn er sich mit von/bis überschneidet (null = offen)
+          if (!Array.isArray(v)) return false;
+          const a = v[0] ?? -Infinity, b = v[1] ?? Infinity, lo = num(x.min) ?? -Infinity, hi = num(x.max) ?? Infinity;
+          if (a > hi || b < lo) return false;
+        } else if (f.filter === "text") {
+          if (v === null || v === undefined || !String(v).toLowerCase().includes(x.text.trim().toLowerCase())) return false;
+        } else if (f.filter === "date") {
+          if (typeof v !== "string") return false;
+          const d = v.slice(0, 10);
+          if (x.from && d < x.from) return false;
+          if (x.to && d > x.to) return false;
+        }
+      }
+      return true;
+    },
+  };
 }
 
 // Nummernvorschlag inkl. Rückfrage "Refill oder mit Spule?" für Altbestand
@@ -385,6 +505,7 @@ document.addEventListener("alpine:init", () => {
     scale: { online: false, tag: { state: "none" }, ip: "" },
     spoolman: { online: false },
     telegram: { state: "off" },
+    reorder: { low: 0, ordered: 0 },
     sse: null,
     init() { if (!document.body.dataset.auth) this.connect(); },
     connect() {
@@ -402,6 +523,8 @@ document.addEventListener("alpine:init", () => {
       es.addEventListener("write_progress", (ev) => Alpine.store("writer").progress(JSON.parse(ev.data)));
       es.addEventListener("inventory", (ev) => window.dispatchEvent(new CustomEvent("inventory-state", { detail: JSON.parse(ev.data) })));
       es.addEventListener("telegram_status", (ev) => { this.telegram = JSON.parse(ev.data); });
+      es.addEventListener("reorder", (ev) => { this.reorder = JSON.parse(ev.data); });
+      es.addEventListener("filament_changed", (ev) => window.dispatchEvent(new CustomEvent("filament-changed", { detail: JSON.parse(ev.data) })));
       es.onerror = () => { /* Browser verbindet selbst neu (retry: 3000) */ };
     },
     async connectScale() {
@@ -586,7 +709,7 @@ document.addEventListener("alpine:init", () => {
 
 function scalePage() {
   return {
-    spool: null, stale: null, reel: null, loading: false, loadedFor: null, timers: [],
+    spool: null, stale: null, reel: null, loading: false, loadedFor: null, timers: [], stock: null,
     init() {
       this.sync(Alpine.store("status").scale);
       window.addEventListener("scale-status", (ev) => this.sync(ev.detail.now, ev.detail.prev));
@@ -637,9 +760,22 @@ function scalePage() {
           return;
         }
         this.stale = null; this.spool = r.data.spool; this.loadedFor = id;
+        this.loadStock(r.data.spool);
       } catch (e) {
         if (!quiet) toast(e.message, "error");
       } finally { this.loading = false; }
+    },
+    async loadStock(s) {
+      if (!s || !s.filament_id || s.placeholder) { this.stock = null; return; }
+      try {
+        const r = await api("GET", `/api/stock/${s.filament_id}?brief=1`);
+        if (this.spool && this.spool.filament_id === s.filament_id) this.stock = r.item;
+      } catch (e) { this.stock = null; }
+    },
+    stockClass() {
+      const st = this.stock;
+      if (!st || !st.core) return "text-muted";
+      return { low: "text-rose-600 dark:text-rose-400", ordered: "text-amber-600 dark:text-amber-400" }[st.status] || "text-emerald-600 dark:text-emerald-400";
     },
     fillReel() {
       const r = this.reel;
@@ -658,7 +794,8 @@ function spoolsPage() {
   const params = new URLSearchParams(location.search);
   return {
     state: params.get("state") || "aktiv", q: params.get("q") || "", spools: [], counts: {}, loading: true, nextNumber: null,
-    reels: [],
+    reels: [], flt: createFilters("spools-filter", "spool"),
+    get shown() { return this.spools.filter((s) => this.flt.matches(s)); },
     filters: [
       { key: "aktiv", label: "Alle aktiven" }, { key: "unbeschriftet", label: "Unbeschriftet" },
       { key: "verpackt", label: "Verpackt" }, { key: "im_einsatz", label: "Im Einsatz" },
@@ -666,6 +803,7 @@ function spoolsPage() {
     ],
     init() {
       this.load();
+      this.flt.load();
       let t = null;
       window.addEventListener("spool-changed", () => { clearTimeout(t); t = setTimeout(() => this.load(true), 600); });
       window.addEventListener("spool-updated", () => this.load(true));
@@ -1016,7 +1154,7 @@ function historyPage() {
 
 function settingsPage() {
   return {
-    s: null, form: { spoolman_url: "", scale_ip: "", openrouter_model: "", telegram_chat_id: "", empty_threshold_g: 10 },
+    s: null, form: { spoolman_url: "", scale_ip: "", openrouter_model: "", telegram_chat_id: "", empty_threshold_g: 10, default_min_spools: 1 },
     secretEdit: { openrouter_api_key: false, telegram_bot_token: false },
     secretVal: { openrouter_api_key: "", telegram_bot_token: "" },
     tests: { spoolman: null, scale: null, telegram: null }, testing: { spoolman: false, scale: false, telegram: false },
@@ -1029,7 +1167,8 @@ function settingsPage() {
       try {
         this.s = await api("GET", "/api/settings");
         this.form = { spoolman_url: this.s.spoolman_url, scale_ip: this.s.scale_ip, openrouter_model: this.s.openrouter_model,
-          telegram_chat_id: this.s.telegram_chat_id, empty_threshold_g: this.s.empty_threshold_g };
+          telegram_chat_id: this.s.telegram_chat_id, empty_threshold_g: this.s.empty_threshold_g,
+          default_min_spools: this.s.default_min_spools };
       } catch (e) { toast(e.message, "error"); }
     },
     async loadLegacy() {
@@ -1056,6 +1195,21 @@ function settingsPage() {
       try {
         this.s = await api("PUT", "/api/settings", { telegram_enabled: !this.s.telegram_enabled });
         toast(this.s.telegram_enabled ? "Telegram-Leer-Erkennung aktiv" : "Telegram-Leer-Erkennung aus", "success");
+      } catch (e) { toast(e.message, "error"); }
+    },
+    async toggleSetting(key, label) {
+      try {
+        this.s = await api("PUT", "/api/settings", { [key]: !this.s[key] });
+        toast(`${label} ${this.s[key] ? "an" : "aus"}`, "success");
+      } catch (e) { toast(e.message, "error"); }
+    },
+    async saveDefaultMin() {
+      const v = Number(String(this.form.default_min_spools).replace(",", "."));
+      if (!(v >= 0)) { toast("Standard-Mindestbestand muss eine Zahl ≥ 0 sein", "warn"); return; }
+      try {
+        this.s = await api("PUT", "/api/settings", { default_min_spools: v });
+        this.form.default_min_spools = this.s.default_min_spools;
+        toast(`Standard-Mindestbestand ${String(this.s.default_min_spools).replace(".", ",")} Spulen gespeichert`, "success");
       } catch (e) { toast(e.message, "error"); }
     },
     async saveThreshold() {
@@ -1133,6 +1287,224 @@ function settingsPage() {
         toast(`${r.migrated.length} Spulen übernommen`, "success");
         this.loadLegacy();
       } catch (e) { toast(e.message, "error"); }
+    },
+  };
+}
+
+// ------------------------------------------------------------------ Bestand & Bestellung
+
+function stockPage() {
+  const saved = lsGet("stock-view", {});
+  return {
+    items: [], loading: true, flt: createFilters("stock-filter", "filament"),
+    q: saved.q || "", status: saved.status || "", core: saved.core || "", showEmpty: !!saved.showEmpty,
+    sort: saved.sort || "name",
+    statusOptions: [["", "Alle"], ["low", "knapp"], ["ordered", "bestellt"], ["ok", "ok"], ["inactive", "nicht im Stammsortiment"]],
+    sortOptions: [["name", "Name"], ["stock", "Bestand"], ["shortfall", "Fehlmenge"]],
+    init() {
+      this.load();
+      this.flt.load();
+      let t = null;
+      const reload = () => { clearTimeout(t); t = setTimeout(() => this.load(true), 600); };
+      window.addEventListener("spool-changed", reload);
+      window.addEventListener("filament-changed", reload);
+      window.addEventListener("spool-updated", reload);
+      this.$watch(() => [this.q, this.status, this.core, this.showEmpty, this.sort].join("|"), () => this.persist());
+    },
+    persist() { lsSet("stock-view", { q: this.q, status: this.status, core: this.core, showEmpty: this.showEmpty, sort: this.sort }); },
+    async load(quiet = false) {
+      if (!quiet) this.loading = true;
+      try { this.items = (await api("GET", "/api/stock")).items; } catch (e) { toast(e.message, "error"); } finally { this.loading = false; }
+    },
+    get visible() {
+      const q = this.q.trim().toLowerCase();
+      const list = this.items.filter((i) => {
+        if (!this.showEmpty && !i.spool_count && !i.core) return false;
+        if (this.status && i.status !== this.status) return false;
+        if (this.core === "yes" && !i.core) return false;
+        if (this.core === "no" && i.core) return false;
+        if (q) {
+          const hay = [i.label, i.vendor, i.material, i.name, i.color_hex, (i.color_hexes || []).join(" "), i.article_number].join(" ").toLowerCase();
+          if (!q.split(/\s+/).every((part) => hay.includes(part))) return false;
+        }
+        return this.flt.matches(i);
+      });
+      const by = {
+        name: (a, b) => a.label.localeCompare(b.label, "de"),
+        stock: (a, b) => a.stock_g - b.stock_g || a.label.localeCompare(b.label, "de"),
+        shortfall: (a, b) => b.shortfall_g - a.shortfall_g || a.stock_g - b.stock_g || a.label.localeCompare(b.label, "de"),
+      }[this.sort];
+      return list.sort(by);
+    },
+    hiddenEmpty() { return this.items.filter((i) => !i.spool_count && !i.core).length; },
+    activeFilters() {
+      return this.flt.activeCount() + (this.status ? 1 : 0) + (this.core ? 1 : 0) + (this.showEmpty ? 1 : 0);
+    },
+    resetAll() { this.status = ""; this.core = ""; this.showEmpty = false; this.flt.reset(); },
+    open(i) { location.href = "/bestand/" + i.filament_id; },
+    stockClass(i) { return i.core && i.stock_g <= 0 ? "text-rose-600 dark:text-rose-400" : (i.status === "low" ? "text-rose-600 dark:text-rose-400" : ""); },
+  };
+}
+
+function stockDetailPage(fid) {
+  return {
+    fid, data: null, loading: true, busy: false,
+    minUnit: "spools", minInput: "", extraForm: {}, dirtyExtras: false,
+    init() {
+      this.load();
+      let t = null;
+      const reload = () => { clearTimeout(t); t = setTimeout(() => this.load(true), 600); };
+      window.addEventListener("spool-changed", reload);
+      window.addEventListener("spool-updated", reload);
+      window.addEventListener("filament-changed", (ev) => { if (ev.detail && ev.detail.id === this.fid) reload(); });
+    },
+    get item() { return this.data && this.data.item; },
+    get weight() { return this.item && this.item.weight; },
+    get editFields() { return ((this.data && this.data.fields) || []).filter((f) => !f.internal); },
+    async load(quiet = false) {
+      if (!quiet) this.loading = true;
+      try {
+        this.data = await api("GET", `/api/stock/${this.fid}`);
+        document.title = `${this.item.label} · SpoolDesk`;
+        this.resetMinForm();
+        if (!this.dirtyExtras) this.resetExtraForm();
+      } catch (e) { toast(e.message, "error"); } finally { this.loading = false; }
+    },
+    resetMinForm() {
+      const it = this.item;
+      if (!this.weight) this.minUnit = "g";
+      if (it.min_is_default) { this.minInput = ""; return; }
+      this.minInput = this.minUnit === "spools" && this.weight ? String(Math.round((it.min_g / this.weight) * 100) / 100).replace(".", ",") : String(Math.round(it.min_g));
+    },
+    setUnit(u) {
+      if (u === this.minUnit || (u === "spools" && !this.weight)) return;
+      const v = this.parseNum(this.minInput);
+      if (v !== null) {
+        this.minInput = u === "g" ? String(Math.round(v * this.weight)) : String(Math.round((v / this.weight) * 100) / 100).replace(".", ",");
+      }
+      this.minUnit = u;
+    },
+    parseNum(t) {
+      if (t === null || t === undefined || String(t).trim() === "") return null;
+      const n = Number(String(t).trim().replace(",", "."));
+      return Number.isFinite(n) ? n : NaN;
+    },
+    minPreview() {
+      const v = this.parseNum(this.minInput);
+      if (v === null) return `Standard: ${this.defaultLabel()}`;
+      if (Number.isNaN(v) || v < 0) return "Bitte eine Zahl ≥ 0 eingeben";
+      const g = this.minUnit === "spools" ? v * this.weight : v;
+      return this.weight ? `= ${String((g / this.weight).toFixed(1)).replace(".", ",")} Spulen (${fmtWeight(g)})` : `= ${fmtWeight(g)}`;
+    },
+    defaultLabel() {
+      const d = this.data;
+      const g = d.default_min_g;
+      return this.weight ? `${String(d.default_min_spools).replace(".", ",")} Spulen (${fmtWeight(g)})` : fmtWeight(g);
+    },
+    resetExtraForm() {
+      const form = {};
+      for (const f of this.editFields) {
+        const v = this.item.extra[f.key];
+        if (f.filter === "range") form[f.key] = [v && v[0] != null ? v[0] : "", v && v[1] != null ? v[1] : ""];
+        else if (f.field_type === "choice" && f.multi) form[f.key] = Array.isArray(v) ? [...v] : [];
+        else if (f.field_type === "boolean") form[f.key] = v === true ? "yes" : (v === false ? "no" : "");
+        else if (f.field_type === "datetime") form[f.key] = typeof v === "string" ? v.slice(0, 16) : "";
+        else form[f.key] = v === null || v === undefined ? "" : v;
+      }
+      this.extraForm = form; this.dirtyExtras = false;
+    },
+    async patch(body, okText) {
+      this.busy = true;
+      try {
+        this.data = await api("PATCH", `/api/filaments/${this.fid}/settings`, body);
+        this.resetMinForm();
+        toast(okText, "success");
+        return true;
+      } catch (e) { toast(e.message, "error"); return false; } finally { this.busy = false; }
+    },
+    async toggleCore() {
+      const on = !this.item.core;
+      await this.patch({ stammsortiment: on }, on ? "Im Stammsortiment" : "Nicht mehr im Stammsortiment");
+    },
+    async saveMin() {
+      const v = this.parseNum(this.minInput);
+      if (v !== null && (Number.isNaN(v) || v < 0)) { toast("Mindestbestand muss eine Zahl ≥ 0 sein", "warn"); return; }
+      const grams = v === null ? null : Math.round((this.minUnit === "spools" ? v * this.weight : v) * 10) / 10;
+      await this.patch({ mindestbestand_g: grams }, grams === null ? "Mindestbestand: Standard" : `Mindestbestand ${fmtWeight(grams)} gespeichert`);
+    },
+    async resetMin() { this.minInput = ""; await this.saveMin(); },
+    extraValue(f) {
+      const v = this.extraForm[f.key];
+      if (f.filter === "range") return v[0] === "" && v[1] === "" ? null : v.map((x) => (x === "" ? null : Number(String(x).replace(",", "."))));
+      if (f.field_type === "boolean") return v === "" ? null : v === "yes";
+      if (f.field_type === "choice" && f.multi) return v.length ? v : null;
+      if (f.field_type === "integer" || f.field_type === "float") return v === "" || v === null ? null : String(v);
+      return v === "" ? null : v;
+    },
+    toggleChoice(f, c) {
+      const list = this.extraForm[f.key];
+      const i = list.indexOf(c);
+      if (i >= 0) list.splice(i, 1); else list.push(c);
+      this.dirtyExtras = true;
+    },
+    async saveExtras() {
+      const extras = {};
+      for (const f of this.editFields) extras[f.key] = this.extraValue(f);
+      if (await this.patch({ extras }, "Extrafelder gespeichert")) this.resetExtraForm();
+    },
+    async ordered() {
+      try { await api("POST", `/api/reorder/${this.fid}/ordered`); toast("Als bestellt markiert", "success"); this.load(true); } catch (e) { toast(e.message, "error"); }
+    },
+    async reopen() {
+      try { await api("POST", `/api/reorder/${this.fid}/reopen`); toast("Bestellung zurückgenommen", "success"); this.load(true); } catch (e) { toast(e.message, "error"); }
+    },
+    spoolmanLink() { return this.data && this.data.spoolman_url ? `${this.data.spoolman_url}/filament/show/${this.fid}` : null; },
+    coreValue(c) {
+      if (c.value === null || c.value === undefined || c.value === "") return "–";
+      if (c.key === "weight" || c.key === "spool_weight") return fmtWeight(c.value);
+      if (c.key === "price") return fmtPrice(c.value);
+      if (c.key === "density") return `${String(c.value).replace(".", ",")} g/cm³`;
+      if (c.key === "diameter") return `${String(c.value).replace(".", ",")} mm`;
+      if (c.key.startsWith("settings_")) return `${c.value} °C`;
+      return String(c.value);
+    },
+  };
+}
+
+function orderPage() {
+  return {
+    low: [], ordered: [], summary: null, loading: true,
+    init() {
+      this.load();
+      let t = null;
+      const reload = () => { clearTimeout(t); t = setTimeout(() => this.load(true), 600); };
+      window.addEventListener("spool-changed", reload);
+      window.addEventListener("filament-changed", reload);
+    },
+    async load(quiet = false) {
+      if (!quiet) this.loading = true;
+      try {
+        const r = await api("GET", "/api/reorder");
+        this.low = r.low; this.ordered = r.ordered; this.summary = r.summary;
+      } catch (e) { toast(e.message, "error"); } finally { this.loading = false; }
+    },
+    async mark(i) {
+      try { await api("POST", `/api/reorder/${i.filament_id}/ordered`); toast(`${i.label}: als bestellt markiert`, "success"); this.load(true); } catch (e) { toast(e.message, "error"); }
+    },
+    async reopen(i) {
+      const ok = await Alpine.store("confirm").ask({
+        title: "Bestellung zurücknehmen?", message: `${i.label} gilt danach wieder als knapp.`, confirmText: "Zurücknehmen",
+      });
+      if (!ok) return;
+      try { await api("POST", `/api/reorder/${i.filament_id}/reopen`); toast("Bestellung zurückgenommen", "success"); this.load(true); } catch (e) { toast(e.message, "error"); }
+    },
+    summaryText() {
+      const s = this.summary;
+      if (!s) return "";
+      const parts = [`${s.sorts} ${s.sorts === 1 ? "Sorte" : "Sorten"}`];
+      if (s.spools) parts.push(`${s.spools} ${s.spools === 1 ? "Spule" : "Spulen"} vorgeschlagen`);
+      if (s.grams_only) parts.push(`${s.grams_only} ohne Spulengewicht (nur g)`);
+      return parts.join(" · ");
     },
   };
 }

@@ -8,10 +8,11 @@ from . import config
 from .db import Database
 
 PLAIN_KEYS = ("spoolman_url", "scale_ip", "openrouter_model", "telegram_chat_id", "telegram_enabled",
-              "empty_threshold_g")
+              "empty_threshold_g", "telegram_reorder_enabled", "telegram_unpack_enabled", "default_min_spools")
 SECRET_KEYS = ("openrouter_api_key", "telegram_bot_token")
 INTERNAL_KEYS = ("password_hash", "telegram_offset", "leerspule_filament_id")
 DEFAULT_EMPTY_THRESHOLD_G = 10.0
+DEFAULT_MIN_SPOOLS = 1.0
 
 
 def normalize_url(url: str) -> str:
@@ -74,6 +75,24 @@ class Settings:
             return DEFAULT_EMPTY_THRESHOLD_G
 
     @property
+    def telegram_reorder_enabled(self) -> bool:
+        """Nachkauf-Meldungen (Default an; greift nur, wenn Telegram aktiv und konfiguriert ist)."""
+        return self._values.get("telegram_reorder_enabled") != "0"
+
+    @property
+    def telegram_unpack_enabled(self) -> bool:
+        """Auspack-Frage (Default an; greift nur, wenn Telegram aktiv und konfiguriert ist)."""
+        return self._values.get("telegram_unpack_enabled") != "0"
+
+    @property
+    def default_min_spools(self) -> float:
+        """Standard-Mindestbestand in Spulen für Sorten im Stammsortiment ohne eigenen Mindestbestand."""
+        try:
+            return max(0.0, float(self._values.get("default_min_spools", DEFAULT_MIN_SPOOLS)))
+        except ValueError:
+            return DEFAULT_MIN_SPOOLS
+
+    @property
     def password_hash(self) -> str:
         return self._values.get("password_hash", "")
 
@@ -112,5 +131,8 @@ class Settings:
             "telegram_chat_id": self.get("telegram_chat_id"),
             "telegram_enabled": self.telegram_enabled,
             "empty_threshold_g": self.empty_threshold_g,
+            "telegram_reorder_enabled": self.telegram_reorder_enabled,
+            "telegram_unpack_enabled": self.telegram_unpack_enabled,
+            "default_min_spools": self.default_min_spools,
             "secrets": {key: bool(self._values.get(key)) for key in SECRET_KEYS},
         }

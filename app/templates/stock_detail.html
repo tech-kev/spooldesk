@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block content %}
+<div x-data="stockDetailPage({{ filament_id }})" x-cloak class="space-y-4">
+  <a href="/bestand" class="inline-flex items-center gap-1 text-sm font-semibold text-muted">
+    <span class="rotate-180">{{ icon("chevron-right", "size-4") }}</span>Bestand
+  </a>
+  <template x-if="loading && !data"><div class="card p-8 text-center text-muted">Lade …</div></template>
+
+  <template x-if="data">
+    <div class="space-y-4">
+      {# Kopf #}
+      <section class="card overflow-hidden">
+        <div class="flex items-start gap-4 p-4">
+          <div class="swatch size-20 rounded-2xl" :style="swatch(item)"></div>
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="badge" :class="STOCK_STATUS_CLASS[item.status]" x-text="item.status_label"></span>
+              <span class="text-xs text-muted" x-show="item.article_number">Art.-Nr. <span class="font-mono" x-text="item.article_number"></span></span>
+            </div>
+            <h1 class="mt-1 text-xl font-bold" x-text="item.label"></h1>
+            <p class="mt-1 text-3xl font-black tabular-nums" :class="item.core && item.live_low ? 'text-rose-600 dark:text-rose-400' : ''" x-text="item.stock_label"></p>
+            <p class="text-sm text-muted" x-text="breakdown(item)"></p>
+            <p class="mt-1 text-xs text-amber-600 dark:text-amber-400" x-show="item.missing_weight">
+              {{ icon("warn", "size-4 inline") }} <span x-text="item.missing_weight"></span> Spule(n) ohne Restgewicht – als 0 g gezählt
+            </p>
+            <p class="mt-1 text-xs text-muted" x-show="!item.weight">Kein Spulengewicht („weight“) am Filament – Anzeige nur in Gramm.</p>
+          </div>
+        </div>
+        <template x-if="item.status === 'low' || item.status === 'ordered'">
+          <div class="flex flex-wrap items-center gap-3 border-t border-line bg-rose-500/5 px-4 py-3">
+            <div class="min-w-0 flex-1">
+              <p class="text-sm font-semibold" x-text="'Vorschlag: ' + item.suggestion_label"></p>
+              <p class="text-xs text-muted" x-show="item.status === 'ordered'" x-text="'Bestellt am ' + fmtDate(item.ordered_at)"></p>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" x-show="item.status === 'low'" @click="ordered()">{{ icon("cart", "size-5") }}Bestellt</button>
+            <button type="button" class="btn btn-secondary btn-sm" x-show="item.status === 'ordered'" @click="reopen()">Bestellung zurücknehmen</button>
+          </div>
+        </template>
+      </section>
+
+      {# Stammsortiment & Mindestbestand #}
+      <section class="card space-y-4 p-4">
+        <label class="flex items-center justify-between gap-3">
+          <span><span class="flex items-center gap-2 font-semibold"><span class="text-amber-500">{{ icon("star", "size-5") }}</span>Stammsortiment</span>
+            <span class="block text-xs text-muted">Nur Sorten im Stammsortiment werden auf den Mindestbestand geprüft und nachgekauft.</span></span>
+          <button type="button" class="toggle" :class="item.core && 'toggle-on'" @click="toggleCore()" :disabled="busy"><span class="toggle-knob"></span></button>
+        </label>
+        <div>
+          <div class="flex items-center justify-between gap-2">
+            <p class="label mb-0">Mindestbestand</p>
+            <div class="grid grid-cols-2 gap-1 rounded-lg border border-line bg-card2 p-0.5 text-xs" x-show="weight">
+              <button type="button" class="rounded-md px-3 py-1 font-semibold" :class="minUnit === 'spools' ? 'bg-card shadow' : 'text-muted'" @click="setUnit('spools')">Spulen</button>
+              <button type="button" class="rounded-md px-3 py-1 font-semibold" :class="minUnit === 'g' ? 'bg-card shadow' : 'text-muted'" @click="setUnit('g')">g</button>
+            </div>
+          </div>
+          <p class="mt-1 text-sm">Aktuell: <b x-text="item.min_label"></b>
+            <span class="badge ml-1 bg-card2 text-muted" x-show="item.min_is_default">Standard aus den Einstellungen</span></p>
+          <div class="mt-2 flex gap-2">
+            <div class="relative flex-1">
+              <input class="input pr-16" inputmode="decimal" x-model="minInput" :placeholder="'leer = Standard (' + defaultLabel() + ')'" @keydown.enter="saveMin()">
+              <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-muted" x-text="minUnit === 'spools' ? 'Spulen' : 'g'"></span>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm h-12" @click="saveMin()" :disabled="busy">Speichern</button>
+          </div>
+          <p class="mt-1 text-xs text-muted" x-text="minPreview()"></p>
+          <button type="button" class="btn btn-ghost btn-sm mt-1" x-show="!item.min_is_default" @click="resetMin()" :disabled="busy">Auf Standard zurücksetzen</button>
+        </div>
+      </section>
+
+      {# Aktive Spulen #}
+      <section class="card p-4">
+        <h2 class="mb-3 flex items-center gap-2 font-bold">{{ icon("spools", "size-5") }}Spulen <span class="text-sm font-medium text-muted" x-text="'(' + data.spools.length + ')'"></span></h2>
+        <p class="text-sm text-muted" x-show="!data.spools.length">Keine aktiven Spulen dieser Sorte.</p>
+        <div class="grid gap-2">
+          <template x-for="s in data.spools" :key="s.id">
+            <button type="button" class="flex w-full items-center gap-3 rounded-xl border border-line bg-card2 p-2.5 text-left" @click="actions.details(s)">
+              <div class="swatch grid size-11 place-items-center rounded-xl" :style="swatch(s)">
+                <span class="rounded-md bg-black/45 px-1 text-sm font-black tabular-nums text-white" x-text="s.number || '–'"></span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="badge" :class="'state-' + s.state" x-text="s.state_label"></span>
+                  <span class="badge bg-card text-muted" x-show="s.refill === true">Refill</span>
+                  <span class="text-muted" x-show="s.nfc_id" title="NFC-Tag verknüpft">{{ icon("nfc", "size-4") }}</span>
+                </div>
+                <p class="mt-0.5 text-sm"><span class="font-bold tabular-nums" x-text="fmtWeight(s.remaining_weight)"></span>
+                  <span class="text-muted" x-text="(s.number ? '· Nr. ' + s.number : '· ohne Nummer') + ' · Spoolman-ID ' + s.id"></span></p>
+              </div>
+              <span class="text-muted">{{ icon("chevron-right", "size-5") }}</span>
+            </button>
+          </template>
+        </div>
+      </section>
+
+      {# Extrafelder #}
+      <section class="card space-y-3 p-4" x-show="editFields.length">
+        <h2 class="flex items-center gap-2 font-bold">{{ icon("pencil", "size-5") }}Extrafelder</h2>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <template x-for="f in editFields" :key="f.key">
+            <div class="min-w-0">
+              <label class="label"><span x-text="f.label"></span><span x-show="f.unit" x-text="' (' + f.unit + ')'"></span></label>
+              <template x-if="f.field_type === 'text'">
+                <input class="input" x-model="extraForm[f.key]" @input="dirtyExtras = true">
+              </template>
+              <template x-if="f.field_type === 'integer' || f.field_type === 'float'">
+                <input class="input" inputmode="decimal" x-model="extraForm[f.key]" @input="dirtyExtras = true">
+              </template>
+              <template x-if="f.filter === 'range'">
+                <div class="flex items-center gap-2">
+                  <input class="input min-w-0" inputmode="decimal" placeholder="von" x-model="extraForm[f.key][0]" @input="dirtyExtras = true">
+                  <span class="text-muted">–</span>
+                  <input class="input min-w-0" inputmode="decimal" placeholder="bis" x-model="extraForm[f.key][1]" @input="dirtyExtras = true">
+                </div>
+              </template>
+              <template x-if="f.field_type === 'datetime'">
+                <input class="input" type="datetime-local" x-model="extraForm[f.key]" @input="dirtyExtras = true">
+              </template>
+              <template x-if="f.field_type === 'boolean'">
+                <div class="grid grid-cols-3 gap-1 rounded-xl border border-line bg-card2 p-1 text-sm">
+                  <template x-for="o in [['', 'leer'], ['yes', 'ja'], ['no', 'nein']]" :key="o[0]">
+                    <button type="button" class="rounded-lg py-2 font-semibold" :class="extraForm[f.key] === o[0] ? 'bg-card text-fg shadow' : 'text-muted'"
+                            @click="extraForm[f.key] = o[0]; dirtyExtras = true" x-text="o[1]"></button>
+                  </template>
+                </div>
+              </template>
+              <template x-if="f.field_type === 'choice' && !f.multi">
+                <select class="input" x-model="extraForm[f.key]" @change="dirtyExtras = true">
+                  <option value="">–</option>
+                  <template x-for="c in f.choices" :key="c"><option :value="c" x-text="c" :selected="extraForm[f.key] === c"></option></template>
+                </select>
+              </template>
+              <template x-if="f.field_type === 'choice' && f.multi">
+                <div class="flex flex-wrap gap-2">
+                  <template x-for="c in f.choices" :key="c">
+                    <button type="button" class="chip min-h-9 px-3" :class="extraForm[f.key].includes(c) && 'chip-active'" @click="toggleChoice(f, c)" x-text="c"></button>
+                  </template>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+        <div class="grid grid-cols-2 gap-2" x-show="dirtyExtras">
+          <button type="button" class="btn btn-secondary" @click="resetExtraForm()">Verwerfen</button>
+          <button type="button" class="btn btn-primary" @click="saveExtras()" :disabled="busy">Speichern</button>
+        </div>
+      </section>
+
+      {# Kernfelder (nur lesbar) #}
+      <section class="card p-4">
+        <div class="mb-3 flex items-center gap-2">
+          <h2 class="flex items-center gap-2 font-bold">{{ icon("info", "size-5") }}Filament</h2>
+          <a class="btn btn-secondary btn-sm ml-auto" :href="spoolmanLink()" target="_blank" rel="noopener" x-show="spoolmanLink()">{{ icon("external", "size-4") }}in Spoolman öffnen</a>
+        </div>
+        <p class="mb-3 text-xs text-muted">Diese Felder werden in Spoolman gepflegt und sind hier nur lesbar.</p>
+        <dl class="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+          <template x-for="c in data.core" :key="c.key">
+            <div class="rounded-xl bg-card2 p-2.5" x-show="c.value !== null && c.value !== '' && c.value !== undefined || ['vendor','name','material','weight','article_number'].includes(c.key)">
+              <dt class="text-xs text-muted" x-text="c.label"></dt>
+              <dd class="truncate font-semibold" :title="coreValue(c)" x-text="coreValue(c)"></dd>
+            </div>
+          </template>
+        </dl>
+      </section>
+
+      {# Verlauf der Sorte #}
+      <section class="card p-4" x-show="data.history.length">
+        <h2 class="mb-3 flex items-center gap-2 font-bold">{{ icon("history", "size-5") }}Verlauf</h2>
+        <div class="divide-y divide-line">
+          <template x-for="e in data.history" :key="e.id">
+            <div class="flex items-start gap-2 py-2 text-sm">
+              <span class="badge mt-0.5" :class="'src-' + e.source" x-text="sourceLabel(e.source)"></span>
+              <div class="min-w-0"><p x-text="historyTitle(e)"></p><p class="text-xs text-muted" x-text="fmtDateTime(e.ts)"></p></div>
+            </div>
+          </template>
+        </div>
+      </section>
+    </div>
+  </template>
+</div>
+{% endblock %}

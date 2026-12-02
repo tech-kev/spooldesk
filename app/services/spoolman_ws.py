@@ -48,9 +48,11 @@ class SpoolmanWatcher:
         self._waiters: list[tuple[int, Callable[[dict], bool], asyncio.Future]] = []
         self._listeners: list[Callable] = []
         self._measurement_listeners: list[Callable] = []
-        # Gewichtsänderungen mit Quelle "Andere", die evtl. gleich noch der Waage zugeordnet werden:
-        # spool_id → (Zeitpunkt, Verlaufs-ID, vorher, nachher)
-        self._unclaimed: dict[int, tuple[float, int, dict | None, dict | None]] = {}
+        self._scale_listeners: list[Callable] = []
+        self._connect_listeners: list[Callable] = []
+        # Messungen mit Quelle "Andere", die evtl. gleich noch der Waage zugeordnet werden:
+        # spool_id → (Zeitpunkt, Verlaufs-ID oder None, vorher, nachher, Gewicht geändert)
+        self._unclaimed: dict[int, tuple[float, int | None, dict | None, dict | None, bool]] = {}
         self._clock = time.monotonic
 
     def add_listener(self, callback: Callable) -> None:
@@ -63,8 +65,20 @@ class SpoolmanWatcher:
         Quelle "Waage"). Auch Messungen, die erst nachträglich per claim_for_scale der Waage zugeordnet werden."""
         self._measurement_listeners.append(callback)
 
-    async def _notify_measurement(self, spool_id: int, before: dict | None, after: dict | None) -> None:
-        for callback in list(self._measurement_listeners):
+    def add_scale_listener(self, callback: Callable) -> None:
+        """callback(spool_id, before, after) – async; genau einmal je Waagen-Messung im weiteren Sinn: Quelle "Waage"
+        und Restgewicht ODER ``last_used`` geändert (erneutes Auflegen mit gleichem Gewicht zählt mit).
+        Auch nachträglich per claim_for_scale zugeordnete Messungen."""
+        self._scale_listeners.append(callback)
+
+    def add_connect_listener(self, callback: Callable) -> None:
+        """callback() – async; nach jedem (Wieder-)Verbinden mit Spoolman und dem Abgleich."""
+        self._connect_listeners.append(callback)
+
+    async def _notify_measurement(self, spool_id: int, before: dict | None, after: dict | None,
+                                  *, weight_changed: bool = True) -> None:
+        listeners = (self._measurement_listeners if weight_changed else []) + self._scale_listeners
+        for callback in list(listeners):
             try:
                 await callback(spool_id, before, after)
             except Exception:  # noqa: BLE001
@@ -160,6 +174,9 @@ class SpoolmanWatcher:
             if created:
                 await self.db.add_history(kind="spoolman", action="field_created", source=logic.SOURCE_SYSTEM,
                                           message="Extra-Feld 'verpackt' in Spoolman angelegt")
+            for key in await self.client.ensure_filament_fields():
+                await self.db.add_history(kind="spoolman", action="field_created", source=logic.SOURCE_SYSTEM,
+                                          message=f"Filament-Extra-Feld '{key}' in Spoolman angelegt")
             await self.resync()
         except SpoolmanError as exc:
             raise ConnectionError(str(exc)) from exc
@@ -170,6 +187,11 @@ class SpoolmanWatcher:
         log.info("Spoolman verbunden (%s, Version %s)", self.client.base_url, self.version)
         await self._history_status("connected", "Spoolman verbunden" + (" (wieder)" if was_offline_logged else ""))
         self._publish_status()
+        for callback in list(self._connect_listeners):
+            try:
+                await callback()
+            except Exception:  # noqa: BLE001
+                log.exception("Listener für Spoolman-Verbindung fehlgeschlagen")
 
     async def _on_disconnected(self, exc: Exception) -> None:
         message = str(exc) or exc.__class__.__name__
@@ -224,27 +246,38 @@ class SpoolmanWatcher:
         before = self.snapshots.get(spool_id)
         after = None if etype == "deleted" else spool
         diff = logic.diff_spools(before, after)
+        touched = etype == "updated" and before is not None and before.get("last_used") != spool.get("last_used")
         if etype == "updated" and before is not None and logic.diff_is_empty(diff):
             source = self.tracker.determine(spool_id, diff)  # Marker verbrauchen
+            if touched and source == logic.SOURCE_OTHER:
+                # Erneutes Auflegen mit gleichem Gewicht, Tag-Meldung evtl. noch unterwegs. Eine frische
+                # Gewichtsänderung, die noch auf die Zuordnung wartet, bleibt stehen.
+                pending = self._unclaimed.get(spool_id)
+                if pending is None or not pending[4] or self._clock() - pending[0] > logic.LATE_READ_WINDOW_S:
+                    self._unclaimed[spool_id] = (self._clock(), None, before, after, False)
             self._update_snapshot(spool_id, after)
             await self.db.save_snapshot(spool_id, after)
             self._notify_waiters(spool_id, spool)
             await self._notify_listeners(etype, spool_id, before, after, source)
+            if touched and source == logic.SOURCE_SCALE:
+                await self._notify_measurement(spool_id, before, after, weight_changed=False)
             self.bus.publish("spool_changed", {"id": spool_id, "type": etype})
             return
         source = self.tracker.determine(spool_id, diff, added=etype == "added")
         entry = await self._record(spool_id, etype, before, after, diff, source=source)
         weight_changed = etype == "updated" and "remaining_weight" in diff["fields"]
         if source == logic.SOURCE_OTHER and weight_changed:
-            self._unclaimed[spool_id] = (self._clock(), entry["id"], before, after)
+            self._unclaimed[spool_id] = (self._clock(), entry["id"], before, after, True)
+        elif source == logic.SOURCE_OTHER and touched and spool_id not in self._unclaimed:
+            self._unclaimed[spool_id] = (self._clock(), None, before, after, False)
         elif weight_changed:
             self._unclaimed.pop(spool_id, None)
         self._update_snapshot(spool_id, after)
         await self.db.save_snapshot(spool_id, after)
         self._notify_waiters(spool_id, spool)
         await self._notify_listeners(etype, spool_id, before, after, source)
-        if source == logic.SOURCE_SCALE and weight_changed:
-            await self._notify_measurement(spool_id, before, after)
+        if source == logic.SOURCE_SCALE and (weight_changed or touched):
+            await self._notify_measurement(spool_id, before, after, weight_changed=weight_changed)
         self.bus.publish("spool_changed", {"id": spool_id, "type": etype})
 
     def _update_snapshot(self, spool_id: int, spool: dict | None) -> None:
@@ -265,14 +298,16 @@ class SpoolmanWatcher:
 
     async def claim_for_scale(self, spool_id: int) -> bool:
         """Die Waage hat gerade diese Spule gelesen: eine kurz zuvor als "Andere" verbuchte Gewichtsänderung
-        stammt dann von FilaMan (Gewicht kam vor der Tag-Meldung) → Quelle im Verlauf auf "Waage" korrigieren."""
+        stammt dann von FilaMan (Gewicht kam vor der Tag-Meldung) → Quelle im Verlauf auf "Waage" korrigieren.
+        Ein reines ``last_used``-Update (gleiches Gewicht) zählt als Messung, hat aber keinen Verlaufseintrag."""
         pending = self._unclaimed.pop(int(spool_id), None)
         if pending is None or self._clock() - pending[0] > logic.LATE_READ_WINDOW_S:
             return False
-        await self.db.execute("UPDATE history SET source = ? WHERE id = ? AND source = ?",
-                              (logic.SOURCE_SCALE, pending[1], logic.SOURCE_OTHER))
-        self.bus.publish("history_source", {"id": pending[1], "source": logic.SOURCE_SCALE})
-        await self._notify_measurement(int(spool_id), pending[2], pending[3])
+        if pending[1] is not None:
+            await self.db.execute("UPDATE history SET source = ? WHERE id = ? AND source = ?",
+                                  (logic.SOURCE_SCALE, pending[1], logic.SOURCE_OTHER))
+            self.bus.publish("history_source", {"id": pending[1], "source": logic.SOURCE_SCALE})
+        await self._notify_measurement(int(spool_id), pending[2], pending[3], weight_changed=pending[4])
         return True
 
     # --- Warten auf bestimmte Änderungen (Schreib-Flow) -------------------------

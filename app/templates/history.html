@@ -23,6 +23,8 @@
           <option value="">Alle</option><option value="spool">Spulen-Änderungen</option>
           <option value="scale">Waage-Ereignisse</option><option value="telegram">Telegram</option>
           <option value="inventory">Inventur</option><option value="spoolman">Spoolman-Verbindung</option>
+          <option value="stock">Bestand (Stammsortiment, Mindestbestand)</option><option value="reorder">Nachkauf</option>
+          <option value="unpack">Auspack-Frage</option>
         </select>
       </div>
       <div><label class="label">Von</label><input class="input" type="date" x-model="f.since"></div>
@@ -54,6 +56,9 @@
               <template x-if="e.kind === 'spoolman'"><span>{{ icon("plug", "size-5") }}</span></template>
               <template x-if="e.kind === 'telegram'"><span>{{ icon("send", "size-5") }}</span></template>
               <template x-if="e.kind === 'inventory'"><span>{{ icon("scale", "size-5") }}</span></template>
+              <template x-if="e.kind === 'stock'"><span>{{ icon("stack", "size-5") }}</span></template>
+              <template x-if="e.kind === 'reorder'"><span>{{ icon("cart", "size-5") }}</span></template>
+              <template x-if="e.kind === 'unpack'"><span>{{ icon("unbox", "size-5") }}</span></template>
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -62,9 +67,12 @@
                 <template x-if="e.number"><span class="text-xs font-bold" x-text="/^\d+$/.test(e.number) ? '#' + e.number : e.number"></span></template>
               </div>
               <p class="mt-0.5 font-medium" x-text="historyTitle(e)"></p>
-              <template x-if="e.label">
+              <template x-if="e.label && !e.filament_id">
                 <button type="button" class="block w-full truncate text-left text-sm text-muted underline-offset-2 hover:underline" x-text="e.label + (e.spool_id ? ' (Spule ' + e.spool_id + ')' : '')"
                         @click="e.spool_id && $store.detail.show(e.spool_id)"></button>
+              </template>
+              <template x-if="e.filament_id">
+                <a class="block w-full truncate text-left text-sm text-muted underline-offset-2 hover:underline" :href="'/bestand/' + e.filament_id" x-text="(e.label || 'Sorte') + ' → Bestand'"></a>
               </template>
               <template x-for="line in diffLines(e)"><p class="text-sm" x-text="line"></p></template>
             </div>

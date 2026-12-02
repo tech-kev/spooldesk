@@ -3,8 +3,9 @@
 Spulenverwaltung fürs Handy neben der Waage: SpoolDesk verbindet **[Spoolman](https://github.com/Donkie/Spoolman) 0.22.1**
 mit der **[FilaMan](https://github.com/ManuelW77/Filaman)-Waage (Firmware 2.0.10)**. Es zeigt live, welche Spule auf der
 Waage liegt, vergibt Nummern für Tags und Beutel, verwaltet wiederverwendbare Leerspulen für Refills, schreibt NFC-Tags,
-legt neue Spulen per KI aus Rechnungen und Fotos an, fragt per Telegram nach, wenn eine Spule beim Wiegen fast leer ist,
-und protokolliert jede Änderung.
+legt neue Spulen per KI aus Rechnungen und Fotos an, fragt per Telegram nach, wenn eine Spule beim Wiegen fast leer ist
+oder eine als verpackt markierte Spule gewogen wurde, zeigt den Bestand je Sorte, meldet Nachkäufe für das
+Stammsortiment und protokolliert jede Änderung.
 
 Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-tools) (archiviert).
 
@@ -17,18 +18,28 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
 | ![Verlauf](screenshots/08-verlauf.png) | ![Einstellungen](screenshots/09-einstellungen.png) | ![Setup](screenshots/01-setup.png) |
 | **Leerspulen** | **Waage: Leerspule + Refill** | **Archivieren mit zwei Wegen** |
 | ![Leerspulen](screenshots/12-leerspulen.png) | ![Waage Leerspule](screenshots/13-waage-leerspule.png) | ![Archivieren](screenshots/14-archivieren.png) |
-| **Leerspule anlegen** | **Telegram** | |
-| ![Leerspule anlegen](screenshots/15-leerspule-anlegen.png) | ![Telegram](screenshots/16-telegram.png) | |
+| **Leerspule anlegen** | **Telegram** | **Bestand** |
+| ![Leerspule anlegen](screenshots/15-leerspule-anlegen.png) | ![Telegram](screenshots/16-telegram.png) | ![Bestand](screenshots/17-bestand.png) |
+| **Sorte (Detail)** | **Bestellung** | **Waage: Bestand der Sorte** |
+| ![Sorte](screenshots/19-sorte.png) | ![Bestellung](screenshots/20-bestellung.png) | ![Waage Bestand](screenshots/21-waage-bestand.png) |
+| **Spulen: Filterleiste** | **Einstellungen: Nachkauf** | |
+| ![Spulen-Filter](screenshots/22-spulen-filter.png) | ![Einstellungen Nachkauf](screenshots/24-einstellungen-nachkauf.png) | |
+
+**Bestand am Desktop (Tabelle):**
+
+![Bestand Desktop](screenshots/23-bestand-desktop.png)
 
 ## Funktionen
 
 - **Waage (Startseite):** Verbindungsstatus und die aufliegende Spule live (Nummer, Hersteller, Material, Farbe als
   großes Farbfeld, Restgewicht aus Spoolman – wird nach dem Lesen automatisch nachgeladen, sobald FilaMan das Gewicht
   geschickt hat). Aktionen je nach Zustand: *Auspacken*, *Nummer vergeben*, *Tag neu schreiben*, *Archivieren*,
-  *Details*. Bei unbekanntem oder leerem Tag: Angebot, ihn für eine Spule zu beschreiben oder ein *Refill auf eine
+  *Details*, dazu eine Zeile „Bestand Jade White: 1.870 g (1,9 Spulen)“ (rot mit „unter Mindestbestand“, gelb mit
+  „bestellt“ – farbig nur bei Sorten im Stammsortiment). Bei unbekanntem oder leerem Tag: Angebot, ihn für eine Spule zu beschreiben oder ein *Refill auf eine
   Leerspule* zu setzen (Nummer eintippen). Liegt eine **freie Leerspule** auf, fragt die Startseite „welches Refill kommt
   drauf?“ – siehe [Leerspulen](#leerspulen).
-- **Spulen:** Liste mit Filter nach Zustand (inkl. *Leerspulen*) und Suche nach Nummer/Hersteller/Farbe. Pro Spule
+- **Spulen:** Liste mit Filter nach Zustand (inkl. *Leerspulen*) und Suche nach Nummer/Hersteller/Farbe, dazu die
+  gemeinsame Filterleiste (Hersteller, Material, alle Spool-Extrafelder) und je Spule „→ Bestand dieser Sorte“. Pro Spule
   *Auspacken*, *Tag schreiben*, *Nummer ändern*, *Archivieren* (zwei Wege, siehe unten) und *Details* mit Zeitleiste aus
   dem Verlauf. Oben steht die nächste freie Nummer und „Leerspulen frei: Standard 4, 12 · ABS/ASA 17“.
 - **Beschriften:** alle unbeschrifteten Spulen (Filter *Alle* / *Ohne Refills* / *Nur Refills*, wird im Browser gemerkt); Spule wählen → Nummer wird vorgeschlagen (Refill: passende freie
@@ -44,15 +55,25 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
   gespeichert im Spool-Extra-Feld `refill` (wird bei Bedarf angelegt). Erst nach Bestätigung werden Spulen
   angelegt (Menge *n* → *n* Spulen, Zustand *Unbeschriftet*), danach *Fertig* oder *Jetzt beschriften*.
 - **Verlauf:** jede Änderung an Spulen (Restgewicht, Nummer, verpackt, archiviert, NFC-ID) mit Vorher → Nachher und
-  heuristischer Quelle, dazu Waagen-Ereignisse (Tag gelesen, Tag geschrieben ok/fehlgeschlagen, Verbindung weg/da) und
-  Spoolman-Verbindung weg/da. Filter nach Nummer, Spool-ID, Quelle, Art und Zeitraum.
+  heuristischer Quelle, dazu Waagen-Ereignisse (Tag gelesen, Tag geschrieben ok/fehlgeschlagen, Verbindung weg/da),
+  Spoolman-Verbindung weg/da sowie Bestand (Stammsortiment an/aus, Mindestbestand geändert), Nachkauf (gemeldet,
+  bestellt, zurückgenommen, erledigt) und Auspack-Frage (gestellt/beantwortet). Filter nach Nummer, Spool-ID, Quelle,
+  Art und Zeitraum.
+- **Bestand** (Bottom-Nav): Bestand je Sorte mit Aufteilung offen/verpackt/unbeschriftet, „wo liegt was“ als
+  Chips, Mindestbestand und Status; Detailseite je Sorte mit Stammsortiment, Mindestbestand und allen
+  Filament-Extrafeldern – siehe [Bestand & Nachkauf](#bestand--nachkauf).
+- **Bestellung** (Mehr → Bestellung, Zähler-Badge): knappe Sorten nach Fehlmenge mit Bestellvorschlag, Artikelnummer
+  zum Kopieren und *Bestellt* / *Bestellung zurücknehmen*.
 - **Inventur** (Mehr → Inventur): alle Spulen wiegen bzw. bestätigen, danach auswerten (Beutelgewicht abziehen,
   Abweichungen prüfen) und erst dann gesammelt in Spoolman übernehmen – siehe [Inventur](#inventur).
 - **Telegram:** liegt eine Spule beim Wiegen unter der Schwelle (Standard 10 g), fragt ein Bot „Komplett leer?“ mit den
   Antworten *Leer – Leerspule behalten*, *Leer – Spule weg* und *Noch nicht leer* – siehe [Telegram](#telegram).
-- **Einstellungen:** Spoolman-URL und Waagen-IP mit Test-Button, OpenRouter-API-Key und Modell, Telegram (Schalter,
-  Bot-Token, Chat-ID, Schwelle, Testnachricht, Status), Passwort ändern, Verlauf löschen, Übernahme von Alt-Daten.
-- **Live:** Status von Waage und Spoolman auf jeder Seite (Server-Sent Events). Beide Verbindungen verbinden sich
+  Dazu Nachkauf-Meldungen (*Bestellt* / *Später* / *Nicht mehr nachkaufen*) und die
+  [Auspack-Frage](#auspack-frage) für gewogene, noch als verpackt markierte Spulen.
+- **Einstellungen:** Spoolman-URL und Waagen-IP mit Test-Button, OpenRouter-API-Key und Modell, Standard-Mindestbestand,
+  Telegram (Schalter, Nachkauf-Meldungen, Auspack-Frage, Bot-Token, Chat-ID, Schwelle, Testnachricht, Status),
+  Passwort ändern, Verlauf löschen, Übernahme von Alt-Daten.
+- **Live:** Status von Waage und Spoolman auf jeder Seite, Bestand/Bestellung und Zähler-Badge (Server-Sent Events). Beide Verbindungen verbinden sich
   selbst neu (Backoff 5 s → max. 60 s, ohne Log-Spam); ein Tipp auf den Status-Punkt verbindet sofort.
 - Mobile-first, Dark Mode (umschaltbar), große Touch-Flächen, Bottom-Navigation, Toasts und eigene
   Bestätigungsdialoge statt `alert()`/`confirm()`.
@@ -84,6 +105,11 @@ Den Spulenzustand speichert ausschließlich Spoolman – SpoolDesk hat keine eig
   `leerspule` (boolean) und `spulentyp` (Text, `standard` oder `abs_asa`).
 - **Spulentyp:** `abs_asa`, wenn das Material (Großschreibung, ohne Leerzeichen am Rand) mit „ABS“ oder „ASA“ beginnt
   (ABS-GF, ASA Aero …), sonst `standard`. Fehlt `spulentyp` an einer Leerspule, wird er aus dem Material abgeleitet.
+- **Filament-Extra-Felder** (beim Verbinden angelegt, falls sie fehlen; Verlaufseintrag wie bei `verpackt`):
+  `stammsortiment` (boolean; fehlt/`false` = nicht im Stammsortiment, wird nie automatisch gesetzt) und
+  `mindestbestand_g` (float, Einheit g, immer in Gramm; leer = Standard-Mindestbestand aus den Einstellungen). Alle
+  anderen Filament-Felder (Name, Hersteller, Material, Farbe, `weight`, `spool_weight`, Preis, Artikelnummer …) pflegt
+  Spoolman; SpoolDesk zeigt sie nur an.
 - **Freie Leerspule:** archivierte Spule mit `leerspule=true` und gültiger Nummer, wenn keine nicht-archivierte Spule
   diese Nummer hat. Haben mehrere archivierte Spulen dieselbe Nummer und `leerspule=true`, zählt die mit der höchsten ID
   (Typ und Herkunft kommen von ihr). Die UI zeigt sie als „Leerspule“ (der interne Zustand bleibt „Leer“).
@@ -146,6 +172,92 @@ ABS/ASA-Refills.
 - **Inventur:** Der Tag einer freien Leerspule ist kein Problem: neutral „Leerspule #N – nicht Teil der Inventur“
   (blaue Karte), nicht unter „Probleme“.
 
+## Bestand & Nachkauf
+
+**Begriffe**
+
+- **Sorte** = Spoolman-Filament. Das Platzhalter-Filament „Leerspule (SpoolDesk)“ ist überall ausgeblendet.
+- **Bestand** = Summe `remaining_weight` aller **nicht archivierten** Spulen der Sorte – mehrere offene, verpackte und
+  unbeschriftete eingeschlossen. Archivierte Spulen und Leerspulen zählen nicht. Fehlendes Restgewicht zählt als 0 g
+  und wird markiert (⚠).
+- **Spulengewicht** für Umrechnungen = Filament-Feld `weight` (Nettogewicht einer vollen Spule). Anzeige
+  „1,9 Spulen“ = Gramm / `weight`, eine Nachkommastelle. Ohne `weight` (leer/0) nur Gramm.
+- **Mindestbestand** = `mindestbestand_g`; leer = *Standard-Mindestbestand* (Einstellungen, in Spulen, Default 1)
+  × `weight` (ohne `weight`: 1.000 g pro Spule). Angezeigt immer als „1,5 Spulen (1.500 g)“.
+- **Knapp** = `stammsortiment=true` und Bestand < Mindestbestand.
+- **Bestellvorschlag** = kleinste ganze Anzahl Spulen, mit der der Bestand wieder ≥ Mindestbestand ist:
+  `ceil((Mindestbestand − Bestand) / weight)`, mindestens 1 (z. B. `weight` 1.000 g, Mindestbestand 1.500 g, Bestand
+  230 g → 2 Spulen). Ohne `weight` nur die Fehlmenge in g („1.270 g nachkaufen“).
+
+**Seiten**
+
+- **Bestand** (`/bestand`): am Handy Karten, ab Desktop-Breite eine Tabelle. Je Sorte Farbfeld (auch mehrfarbig),
+  Hersteller, Material, Name, Artikelnummer, Bestand in g und Spulen, Aufteilung offen/verpackt/unbeschriftet (Anzahl
+  und Gramm), Mindestbestand, Status (*ok*, *knapp*, *bestellt*, *nicht im Stammsortiment*) und jede Spule als Chip
+  („#11 · 230 g · offen“, „#49 · verpackt“, „ohne Nr. · 1.000 g · unbeschriftet“) – Tipp öffnet die Spulendetails.
+  Suche (Name, Hersteller, Material, Farbe, Artikelnummer), Sortierung (Name, Bestand, Fehlmenge) und Filter: Status,
+  Stammsortiment ja/nein, „auch ohne Bestand“ (Sorten im Stammsortiment sind immer sichtbar, ohne Spulen mit 0 g in
+  Rot) sowie die gemeinsame Filterleiste. Filter, Sortierung und Suche merkt sich der Browser.
+- **Filterleiste** (Bestand und Spulen, eine Komponente): Hersteller, Material und dynamische Filter für **alle**
+  Extrafelder aus `GET /field/filament` bzw. `GET /field/spool` – neue Felder in Spoolman erscheinen ohne
+  Codeänderung. Je Feldtyp: boolean → egal/ja/nein (fehlend = nein), choice → Mehrfachauswahl, integer/float →
+  von/bis, integer_range/float_range → von/bis (passt, wenn sich die Bereiche überschneiden), text → enthält,
+  datetime → von/bis (Datum). `stammsortiment`/`mindestbestand_g` haben eigene Filter.
+- **Sorte** (`/bestand/{filament_id}`): Schalter Stammsortiment, Mindestbestand mit Umschalter Spulen/g (leer =
+  Standard, als solcher gekennzeichnet), alle Filament-Extrafelder mit passendem Eingabefeld je Typ, Kernfelder nur
+  lesbar mit Link *in Spoolman öffnen* (`<Spoolman-URL>/filament/show/{id}`), alle aktiven Spulen, Verlauf der Sorte,
+  bei knapp/bestellt *Bestellt* bzw. *Bestellung zurücknehmen*.
+- **Bestellung** (Mehr → Bestellung): alle knappen Sorten nach Fehlmenge, darunter „bestellt“. Oben die Zahl der
+  Sorten, die Summe der vorgeschlagenen Spulen und – falls am Filament ein Preis steht – eine geschätzte Summe
+  (Vorschlag × Preis pro Spule). Artikelnummer mit Kopier-Button (funktioniert auch unter HTTP). Der rote Zähler steht
+  am Mehr-Button und im Menü.
+
+**Nachkauf-Status** (Tabelle `reorder`: `filament_id`, `status` ok/low/ordered, `notified_at`, `ordered_at`,
+`telegram_token` + Nachricht, `snoozed`, `updated`)
+
+- Neu berechnet bei: Waagen-Messung (Hook, Quelle „Waage“), Archivieren/Dearchivieren, Spule angelegt/gelöscht,
+  Filament-Wechsel einer Spule, Änderung von Stammsortiment/Mindestbestand (in SpoolDesk oder in der Spoolman-UI) und
+  beim Verbinden mit Spoolman (dann **nur Status, keine Meldung**). Der Bestand selbst kommt immer live aus Spoolman.
+- **ok → low:** Telegram-Meldung (wenn aktiv), sonst nur Verlaufseintrag „Unter Mindestbestand“.
+- **low/ordered → ok** (Bestand wieder ≥ Mindestbestand oder nicht mehr im Stammsortiment): offene Meldung wird zu
+  „✓ Erledigt – Bestand wieder 1.520 g (1,5 Spulen).“ bearbeitet, Buttons weg.
+- **ordered:** keine weiteren Meldungen. Sobald eine neue Spule dieser Sorte angelegt wird (Import oder anders): reicht
+  es nicht → wieder *low* und neu melden (mit aktuellen Zahlen), sonst *ok*.
+- **Später:** bleibt *low*; beim nächsten Wiegen einer Spule dieser Sorte neu melden (eine noch offene alte Meldung
+  wird „ersetzt durch neue Meldung“). Eine Sorte, die beim Start still auf *low* gesetzt wurde, wird ebenfalls beim
+  nächsten Wiegen gemeldet.
+- **Inventur:** solange eine Inventur läuft, keine Meldungen und keine Statuswechsel; nach Übernehmen/Abbrechen wird
+  einmal alles neu berechnet.
+
+API: `GET /api/stock`, `GET /api/stock/{filament_id}` (`?brief=1` für die Startseite),
+`PATCH /api/filaments/{id}/settings` (`stammsortiment`, `mindestbestand_g` – `null` = Standard –, `extras`),
+`GET /api/reorder`, `POST /api/reorder/{filament_id}/ordered`, `POST /api/reorder/{filament_id}/reopen`,
+`GET /api/fields/{spool|filament}`. Alle geschützt wie die übrigen API-Routen.
+
+## Auspack-Frage
+
+Verpackte Spulen werden nie im Karton gewogen – jede Waagen-Messung an einer Spule mit `verpackt=true` heißt also:
+Sie liegt ausgepackt auf der Waage. SpoolDesk fragt dann per Telegram:
+„Spule #49 · Bambu PLA Basic Jade White ist als verpackt markiert, gewogen: 985 g (vorher 1.000 g). Ausgepackt?“ mit
+*Ja, ausgepackt* | *Nein*.
+
+- **Auslöser:** Waagen-Messung (Restgewicht **oder** `last_used` geändert, Quelle „Waage“, auch nachträglich über die
+  Tag-Meldung zugeordnet) an einer nicht archivierten Spule mit `verpackt=true`. Die Richtung ist egal (siehe
+  Entscheidungen). Nicht während einer Inventur (dort wird bewusst im Karton gewogen) und nur, wenn Telegram aktiv
+  und *Auspack-Frage* eingeschaltet ist.
+- **Ja:** `verpackt=false` (Extras zusammengeführt, alle anderen bleiben), Nachricht „✓ #49 als ausgepackt markiert“,
+  danach die normale Leer-Prüfung für diese Spule (unter der Schwelle → Leer-Frage wie gewohnt).
+- **Nein:** nichts ändern, Frage schließen; bei der nächsten Messung wird wieder gefragt.
+- Pro Spule höchstens eine offene Auspack-Frage; eine neue Messung ersetzt sie („ersetzt durch neue Messung“).
+- Beim Antippen wird geprüft: Spule existiert, nicht archiviert, noch verpackt – sonst z. B. „bereits ausgepackt“ ohne
+  Änderung. Wird die Spule anderweitig ausgepackt (SpoolDesk-UI, Spoolman), archiviert oder gelöscht, wird die offene
+  Frage geschlossen und die Nachricht bearbeitet.
+- **Solange eine Spule verpackt ist, gibt es für sie keine Leer-Frage** – erst nach „Ja, ausgepackt“.
+
+Ohne Hardware testen: Spule in Spoolman als verpackt markieren, dann
+`python tools/fake_filaman.py sim read <spool-id> --weight <brutto>` (Messung + Tag). Für Nachkauf genügt dasselbe mit
+einer Spule einer Sorte im Stammsortiment unter dem Mindestbestand.
+
 ## Telegram
 
 Liegt eine Spule beim Wiegen unter der Schwelle, schickt ein Telegram-Bot:
@@ -161,11 +273,23 @@ Liegt eine Spule beim Wiegen unter der Schwelle, schickt ein Telegram-Bot:
 4. In SpoolDesk → Einstellungen → Telegram: Bot-Token und Chat-ID speichern, Schwelle prüfen (Standard 10 g,
    Restgewicht ohne Beutel), *Leer-Erkennung aktiv* einschalten, *Testnachricht senden*.
 
+Zusätzlich – als **getrennte Nachrichten** und in den Einstellungen einzeln schaltbar (Default an, greifen nur, wenn
+Telegram aktiv und konfiguriert ist):
+
+- **Nachkauf-Meldungen:** „Nachkaufen? Bambu PLA Basic Jade White (10100): noch 230 g (0,2 Spulen), nichts verpackt.
+  Mindestbestand 1,5 Spulen (1.500 g). Vorschlag: 2 Spulen.“ (statt „nichts verpackt“ die Aufteilung, z. B.
+  „1 offen, 1 verpackt“; ohne Artikelnummer ohne Klammer). Buttons *Bestellt* (→ bestellt) | *Später* |
+  *Nicht mehr nachkaufen* (→ `stammsortiment=false` per Merge, Status ok). Vor jeder Aktion prüft SpoolDesk, ob die
+  Sorte noch knapp und im Stammsortiment ist – sonst passende Meldung ohne Änderung. Siehe
+  [Bestand & Nachkauf](#bestand--nachkauf).
+- **Auspack-Frage:** siehe [Auspack-Frage](#auspack-frage).
+
 **Verhalten**
 
 - Gefragt wird nur nach einer **Messung der Waage** (Spoolman-Event mit geändertem Restgewicht und Quelle „Waage“ –
   auch wenn die Messung erst nachträglich über die Tag-Meldung der Waage zugeordnet wird), wenn das Restgewicht unter der
-  Schwelle liegt, die Spule nicht archiviert ist, Telegram aktiv und konfiguriert ist und **keine Inventur** läuft.
+  Schwelle liegt, die Spule nicht archiviert und nicht als verpackt markiert ist (dann kommt zuerst die
+  Auspack-Frage), Telegram aktiv und konfiguriert ist und **keine Inventur** läuft.
   Gewogen wird ohne Beutel, es gibt keinen Abzug.
 - Je Spule gibt es höchstens eine offene Frage. Eine neue Waagen-Messung macht die alte ungültig (Nachricht wird zu
   „ersetzt durch neue Messung“, Buttons weg) und stellt ggf. eine neue. *Noch nicht leer* schließt nur diese Frage –
@@ -183,8 +307,10 @@ Liegt eine Spule beim Wiegen unter der Schwelle, schickt ein Telegram-Bot:
   Token. Status: „Anderer Poller oder Webhook aktiv (HTTP 409)“ – dann den anderen Poller stoppen bzw. den Webhook mit
   `https://api.telegram.org/bot<TOKEN>/deleteWebhook` löschen, oder für SpoolDesk einen eigenen Bot anlegen.
 - `callback_data` enthält nur ein zufälliges Token (`secrets.token_urlsafe(16)`) plus Aktionskürzel; die Zuordnung steht
-  in der SQLite-Tabelle `telegram_prompt` (`token`, `spool_id`, `chat_id`, `message_id`, `weight`, `text`, `created`,
-  `status` open/done/expired/replaced, `result`).
+  in der SQLite-Tabelle `telegram_prompt` (`token`, `spool_id`, `chat_id`, `message_id`, `weight`, `weight_before`,
+  `text`, `created`, `status` open/done/expired/replaced, `result`, `kind` empty/unpack) bzw. für Nachkauf-Meldungen in
+  `reorder` (`telegram_token`). Für alle Arten gilt dieselbe Mechanik: Chat-ID-Prüfung, 7-Tage-Ablauf,
+  `answerCallbackQuery` immer, Nachricht nach der Aktion mit Ergebnis bearbeiten, Quelle „Telegram“ im Verlauf.
 - Der Bot-Token wird nie an den Browser gegeben und nie geloggt: Er steht in der Request-URL, die httpx loggt – ein
   Logging-Filter maskiert `bot<token>` (auch nackte Token, z. B. in SQL-Debug-Logs).
 
@@ -313,8 +439,12 @@ Alle Einstellungen liegen in SQLite (`/app/data/spooldesk.db`) und werden über 
   Container meist nicht. Am besten im Router eine feste IP für die Waage vergeben.
 - **OpenRouter-API-Key + Modell** (Default `google/gemini-2.5-flash`, frei änderbar; das Modell muss Bilder und PDFs
   verarbeiten können).
-- **Telegram:** Schalter *Leer-Erkennung aktiv*, Bot-Token (Secret), Chat-ID, Schwelle `empty_threshold_g` (Standard
-  10 g, Zahl ≥ 0), *Testnachricht senden* und Status (verbunden / Fehler mit Text) – siehe [Telegram](#telegram).
+- **Bestand & Nachkauf:** *Standard-Mindestbestand* `default_min_spools` in Spulen (Default 1, Zahl ≥ 0) – gilt für
+  Sorten im Stammsortiment ohne eigenen `mindestbestand_g`.
+- **Telegram:** Schalter *Leer-Erkennung aktiv* (Hauptschalter), *Nachkauf-Meldungen* (`telegram_reorder_enabled`) und
+  *Auspack-Frage* (`telegram_unpack_enabled`, beide Default an), Bot-Token (Secret), Chat-ID, Schwelle
+  `empty_threshold_g` (Standard 10 g, Zahl ≥ 0), *Testnachricht senden* und Status (verbunden / Fehler mit Text) –
+  siehe [Telegram](#telegram).
 - **Secrets** (API-Key, Bot-Token) werden nie an den Browser zurückgegeben – nur „gesetzt ●●●●“ mit *Ersetzen*/*Löschen*.
 - **Passwort ändern** (meldet alle anderen Geräte ab), **Verlauf löschen** (mit Bestätigung).
 - **Alt-Daten übernehmen:** erscheint, wenn aktive Spulen den Ort „Verpackt“ haben (alte Konvention). Übernehmen setzt
@@ -333,7 +463,35 @@ Persistente Daten: `data/` (SQLite: Einstellungen, Sessions, Verlauf, letzter Sp
 ## Entscheidungen
 
 - **Python 3.13 + FastAPI, ohne ORM:** `aiosqlite` mit wenigen kleinen Tabellen (`settings`, `sessions`, `history`,
-  `spool_snapshot`, Inventur-Tabellen, `telegram_prompt`) ist schlanker als SQLAlchemy/SQLModel und reicht völlig.
+  `spool_snapshot`, Inventur-Tabellen, `telegram_prompt`, `reorder`) ist schlanker als SQLAlchemy/SQLModel und reicht
+  völlig. Spalten, die später dazukommen, ergänzt `Database._migrate` per `ALTER TABLE … ADD COLUMN`.
+- **Auspack-Frage in `telegram_prompt` (Spalte `kind`) statt eigener Tabelle:** Sie hat exakt dieselbe Form und denselben
+  Lebenszyklus wie die Leer-Frage (eine Spule, eine Nachricht, open/done/expired/replaced, Ergebnis). Eine Tabelle
+  heißt: ein Token-Namensraum, ein Callback-Weg mit Chat-ID-Prüfung, 7-Tage-Ablauf und „schon erledigt“-Logik, ohne
+  doppelten Code. Bestehende Datenbanken bekommen `kind` (Default `empty`) und `weight_before` per Migration; alle
+  Abfragen der Leer-Frage filtern auf `kind = 'empty'`. Nachkauf-Meldungen hängen dagegen an einer **Sorte** statt an
+  einer Spule und haben einen eigenen, dauerhaften Status (ok/low/ordered) – deshalb die eigene Tabelle `reorder`, die
+  Token und Nachricht der offenen Meldung mitführt.
+- **Auspack-Frage richtungsunabhängig:** Verpackte Spulen werden nie im Karton gewogen, jede Waagen-Messung heißt also
+  „liegt ausgepackt auf der Waage“. Ein Refill, das schwerer ist als erwartet, lässt Spoolman 0.22.1 das Startgewicht
+  hochsetzen (`reset_initial_weight`) – das Restgewicht *steigt* dann. Auch ein erneutes Auflegen mit identischem
+  Gewicht ändert nur `last_used`. Deshalb zählt jede Messung (Gewicht **oder** `last_used`), nicht die Richtung.
+  Ausnahme Inventur: Dort werden verpackte Spulen bewusst im Karton gewogen – keine Auspack-Frage.
+- **Umrechnung über `weight`, nicht `spool_weight`:** `weight` ist in Spoolman das Nettogewicht des Filaments einer
+  vollen Spule, `spool_weight` das Leergewicht der Plastikspule. Bestand und Mindestbestand sind Filamentmengen, also
+  ist „1,5 Spulen“ = 1,5 × `weight`. Fehlt `weight`, rechnet SpoolDesk nur in Gramm, statt zu raten.
+- **Filament-Extras immer zusammenführen:** Anders als bei Spulen ersetzt `PATCH /filament/{id}` mit `extra` in
+  Spoolman 0.22.1 **alle** Extra-Felder (`database/filament.py: update` baut die Liste neu; am echten 0.22.1
+  nachgeprüft: ein PATCH mit nur `shop` löscht die übrigen Felder). `update_filament_extra` liest deshalb das Filament,
+  führt zusammen (`None` = Feld entfernen), legt fehlende SpoolDesk-Felder an, schickt nur registrierte Keys und
+  spart sich den PATCH, wenn sich nichts ändert. Werte sind JSON-kodierte Strings; `float` akzeptiert auch Ganzzahlen.
+- **Filament-WebSocket:** Spoolman schickt Filament-Änderungen nur an `/api/v1/filament`, nicht an `/api/v1/spool`. Ein
+  zweiter, stiller Watcher (`FilamentWatcher`) hält Bestand/Bestellung live und erkennt Stammsortiment/Mindestbestand-
+  Änderungen aus der Spoolman-UI (Verlauf mit Quelle „Andere“; eigene Änderungen werden über einen Marker erkannt).
+- **Status live, „bestellt“ gespeichert:** Was knapp ist, rechnet SpoolDesk bei jeder Anzeige live aus Spoolman; die
+  Tabelle `reorder` merkt sich nur, was gemeldet bzw. bestellt ist und ob eine Meldung offen ist. So zeigt die UI nie
+  einen veralteten Bestand, und Meldungen kommen trotzdem nur bei den definierten Auslösern.
+- **Farben:** knapp = rot, bestellt = gelb, ok = grün, nicht im Stammsortiment = grau – auf allen Seiten gleich.
 - **Leerspulen nur in Spoolman:** keine eigene Tabelle – eine Leerspule ist eine archivierte Spule mit `leerspule=true`.
   Dadurch bleiben Verlauf, Tag und Nummer an der echten Spule hängen; leer gekaufte Spulen brauchen dafür das
   Platzhalter-Filament. Am echten Spoolman 0.22.1 nachgeprüft: `POST /spool` mit `archived=true` und Extras geht, ein
@@ -428,4 +586,13 @@ Vorschläge für Refill/mit Spule/Altbestand, 409 bei falschem Typ bzw. Nicht-Re
 Archivieren mit/ohne Leerspule, Leerspule anlegen inkl. Platzhalter-Filament, Tag schreiben auf die archivierte
 Dummy-Spule mit Fake-FilaMan, Inventur), Telegram (nur Waagen-Messungen inkl. nachträglich zugeordneter, Schwelle,
 Inventur, Ersetzen, fremde Chat-ID, unbekanntes/abgelaufenes Token, Zustand vor der Aktion, Nachricht bearbeiten,
-Token nicht im Log, 409 → Status).
+Token nicht im Log, 409 → Status), Bestand (Summe über mehrere offene, verpackte und unbeschriftete Spulen, ohne
+archivierte/Leerspulen/Platzhalter, fehlendes Restgewicht), Umrechnung g ↔ Spulen inkl. fehlendem `weight`,
+Standard-Mindestbestand, Bestellvorschlag-Rundung, Texte, Nachkauf-Statusübergänge (ok/low/ordered, *Später*,
+*Nicht mehr nachkaufen* mit Merge, Wiederauffüllen, neue Spule bei bestellt reicht/reicht nicht, Archivieren und
+Filament-Wechsel, Prüfung vor der Aktion, Ablauf, keine Meldungen während der Inventur, kein Spam beim Start,
+Änderungen aus der Spoolman-UI), Auspack-Frage (sinkendes/steigendes Gewicht, nur `last_used`, nachträglich
+zugeordnet, nicht bei unverpackten/archivierten Spulen, Ersetzen, Ja mit Merge und anschließender Leer-Prüfung, Nein,
+schon ausgepackt, Schließen bei Auspacken in der UI, keine Leer-Frage solange verpackt, Migration alter DBs),
+Filament-Extra-Merge und Anlegen der Filament-Felder, dynamische Filter (Feldtypen → Filterart, Werte kodieren) sowie
+die neuen API-Routen inkl. Login-Schutz.

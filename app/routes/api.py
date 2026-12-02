@@ -56,7 +56,8 @@ def _summaries(ctx, spools: list[dict]) -> tuple[list[dict], dict[int, dict]]:
 @router.get("/status")
 async def status(request: Request):
     ctx = ctx_of(request)
-    return {"scale": ctx.scale.status(), "spoolman": ctx.watcher.status(), "telegram": ctx.telegram.status()}
+    return {"scale": ctx.scale.status(), "spoolman": ctx.watcher.status(), "telegram": ctx.telegram.status(),
+            "reorder": ctx.reorder.counts}
 
 
 @router.get("/events")
@@ -70,6 +71,7 @@ async def events(request: Request):
             yield f"event: scale_status\ndata: {json.dumps(ctx.scale.status(), default=str)}\n\n"
             yield f"event: spoolman_status\ndata: {json.dumps(ctx.watcher.status(), default=str)}\n\n"
             yield f"event: telegram_status\ndata: {json.dumps(ctx.telegram.status(), default=str)}\n\n"
+            yield f"event: reorder\ndata: {json.dumps(ctx.reorder.counts)}\n\n"
             while True:
                 if await request.is_disconnected():
                     break
@@ -387,16 +389,21 @@ class SettingsBody(BaseModel):
     telegram_chat_id: str | None = None
     telegram_enabled: bool | None = None
     empty_threshold_g: float | None = Field(default=None, ge=0, le=10000)
+    telegram_reorder_enabled: bool | None = None
+    telegram_unpack_enabled: bool | None = None
+    default_min_spools: float | None = Field(default=None, ge=0, le=1000)
 
 
 @router.put("/settings")
 async def put_settings(request: Request, body: SettingsBody):
     ctx = ctx_of(request)
     values = {k: v for k, v in body.model_dump().items() if v is not None}
-    if "telegram_enabled" in values:
-        values["telegram_enabled"] = "1" if values["telegram_enabled"] else "0"
-    if "empty_threshold_g" in values:
-        values["empty_threshold_g"] = f"{values['empty_threshold_g']:g}"
+    for key in ("telegram_enabled", "telegram_reorder_enabled", "telegram_unpack_enabled"):
+        if key in values:
+            values[key] = "1" if values[key] else "0"
+    for key in ("empty_threshold_g", "default_min_spools"):
+        if key in values:
+            values[key] = f"{values[key]:g}"
     await ctx.settings.update(values)
     return ctx.settings.public_view()
 

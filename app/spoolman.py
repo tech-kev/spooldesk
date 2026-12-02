@@ -7,6 +7,9 @@ Fallstricke (verifiziert im Code von Tag v0.22.1):
   führt ``extra`` zusammen und schreibt das komplette Dict.
 - Extra-Werte sind JSON-kodierte Strings; unbekannte Keys lehnt Spoolman mit 400 ab.
 - Nach Extra-Feldern lässt sich nicht filtern → alle Spulen holen und clientseitig filtern.
+- PATCH /filament/{id} mit ``extra`` ersetzt dagegen ALLE Extra-Felder des Filaments (database/filament.py:update
+  baut die Liste neu auf) – ein unvollständiges Dict würde Felder löschen. Deshalb gilt auch hier: lesen,
+  zusammenführen, komplettes Dict schreiben (update_filament_extra).
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from typing import Any, Callable, Iterator
 
 import httpx
 
-from . import logic
+from . import logic, stock
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +35,11 @@ AUTO_FIELDS = {
     logic.REFILL_KEY: ("Refill", "boolean"),
     logic.LEERSPULE_KEY: ("Leerspule", "boolean"),
     logic.SPULENTYP_KEY: ("Spulentyp", "text"),
+}
+# Filament-Extra-Felder für Bestand & Nachkauf: key → (Name, Feldtyp, Einheit)
+FILAMENT_AUTO_FIELDS = {
+    stock.STAMMSORTIMENT_KEY: ("Stammsortiment", "boolean", None),
+    stock.MINDESTBESTAND_KEY: ("Mindestbestand", "float", "g"),
 }
 
 
@@ -51,6 +59,7 @@ class SpoolmanClient:
         self._fields_cache: dict[str, tuple[float, list[dict]]] = {}
         self._external_cache: tuple[float, list[dict]] | None = None
         self._materials_cache: tuple[float, list[dict]] | None = None
+        self._filament_marks: dict[int, tuple[float, str]] = {}
 
     @property
     def base_url(self) -> str:
@@ -114,14 +123,29 @@ class SpoolmanClient:
         """Legt ein Text-Extra-Feld an der Spule an, falls es fehlt. True = neu angelegt."""
         return await self._ensure_field(key, name, "text")
 
-    async def _ensure_field(self, key: str, name: str, field_type: str) -> bool:
-        fields = await self.fields("spool", fresh=True)
+    async def _ensure_field(self, key: str, name: str, field_type: str, entity: str = "spool",
+                            unit: str | None = None) -> bool:
+        """Legt ein Extra-Feld an ``entity`` (spool/filament) an, falls es fehlt. True = neu angelegt."""
+        if entity not in ("spool", "filament"):
+            raise ValueError(f"Unbekannte Entität {entity}")
+        fields = await self.fields(entity, fresh=True)
         if any(f.get("key") == key for f in fields):
             return False
-        await self.request("POST", f"/field/spool/{key}", json={"name": name, "field_type": field_type, "order": 0})
-        self._fields_cache.pop("spool", None)
-        log.info("Extra-Feld '%s' in Spoolman angelegt", key)
+        body: dict[str, Any] = {"name": name, "field_type": field_type, "order": 0}
+        if unit:
+            body["unit"] = unit
+        await self.request("POST", f"/field/{entity}/{key}", json=body)
+        self._fields_cache.pop(entity, None)
+        log.info("Extra-Feld '%s' (%s) in Spoolman angelegt", key, entity)
         return True
+
+    async def ensure_filament_fields(self) -> list[str]:
+        """Legt die Filament-Felder stammsortiment/mindestbestand_g an, falls sie fehlen; liefert die neu angelegten."""
+        created = []
+        for key, (name, field_type, unit) in FILAMENT_AUTO_FIELDS.items():
+            if await self._ensure_field(key, name, field_type, "filament", unit):
+                created.append(key)
+        return created
 
     async def ensure_auto_fields(self, keys) -> set[str]:
         """Legt fehlende SpoolDesk-Felder (verpackt, refill, leerspule, spulentyp) an; liefert die bekannten Keys."""
@@ -158,8 +182,8 @@ class SpoolmanClient:
         self._mark(spool_id)
         return await self.request("PATCH", f"/spool/{int(spool_id)}", json=data)
 
-    async def known_extra_keys(self) -> set[str]:
-        return {f["key"] for f in await self.fields("spool")}
+    async def known_extra_keys(self, entity: str = "spool") -> set[str]:
+        return {f["key"] for f in await self.fields(entity)}
 
     async def update_spool(self, spool_id: int, *, extra: dict[str, Any] | None = None,
                            raw_extra: dict[str, str] | None = None, fallback_extra: dict[str, str] | None = None,
@@ -228,7 +252,50 @@ class SpoolmanClient:
         return await self.request("POST", "/filament", json=data)
 
     async def update_filament(self, filament_id: int, data: dict) -> dict:
+        """Roh-PATCH – nur ohne ``extra`` verwenden (Spoolman ersetzt sonst alle Extra-Felder), siehe
+        update_filament_extra."""
         return await self.request("PATCH", f"/filament/{int(filament_id)}", json=data)
+
+    async def update_filament_extra(self, filament_id: int, extra: dict[str, Any] | None = None, *,
+                                    raw_extra: dict[str, str | None] | None = None,
+                                    current: dict | None = None) -> dict:
+        """Ändert Extra-Felder eines Filaments: aktuellen Stand lesen, zusammenführen, komplettes Dict schreiben.
+
+        ``extra``: Python-Werte (None = Feld entfernen), ``raw_extra``: bereits JSON-kodierte Werte (None = entfernen).
+        Nur in Spoolman registrierte Keys werden geschickt; fehlende SpoolDesk-Felder werden vorher angelegt.
+        """
+        filament = current if current is not None else await self.get_filament(filament_id)
+        before = dict(filament.get("extra") or {})
+        merged = dict(before)
+        changes: dict[str, str | None] = dict(raw_extra or {})
+        changes.update({k: None if v is None else logic.encode_extra(v) for k, v in (extra or {}).items()})
+        for key, value in changes.items():
+            if value is None:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
+        if any(k in FILAMENT_AUTO_FIELDS for k in changes):
+            await self.ensure_filament_fields()
+        known = await self.known_extra_keys("filament")
+        dropped = set(merged) - known
+        if dropped:
+            log.warning("Filament %s: unbekannte Extra-Felder %s werden nicht mitgeschrieben", filament_id,
+                        sorted(dropped))
+        merged = {k: v for k, v in merged.items() if k in known}
+        if merged == {k: v for k, v in before.items() if k in known}:
+            return filament
+        self.mark_filament(filament_id)
+        return await self.request("PATCH", f"/filament/{int(filament_id)}", json={"extra": merged})
+
+    # Eigene Filament-Änderungen (für die Verlaufs-Quelle im FilamentWatcher)
+    def mark_filament(self, filament_id: int) -> None:
+        self._filament_marks[int(filament_id)] = (time.monotonic(), _acting_source.get())
+
+    def consume_filament_mark(self, filament_id: int) -> str | None:
+        mark = self._filament_marks.pop(int(filament_id), None)
+        if mark is None or time.monotonic() - mark[0] > logic.TOOL_WINDOW_S:
+            return None
+        return mark[1]
 
     async def external_filaments(self) -> list[dict]:
         if self._external_cache and time.monotonic() - self._external_cache[0] < 3600:

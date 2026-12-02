@@ -229,6 +229,7 @@
           <button type="button" class="btn btn-secondary text-rose-500" @click="actions.archive(s)">{{ icon("archive", "size-5") }}Archivieren</button>
         </div>
         <p class="mt-2 text-xs text-muted" x-show="!s.archived && !$store.status.scale.online">Tag schreiben geht nur, wenn die Waage online ist.</p>
+        <a class="btn btn-ghost btn-sm mt-2 w-full" x-show="s.filament_id && !s.placeholder" :href="'/bestand/' + s.filament_id">{{ icon("stack", "size-5") }}Bestand dieser Sorte</a>
 
         <h3 class="mt-6 mb-3 text-sm font-bold uppercase tracking-wide text-muted">Zeitleiste</h3>
         <div x-show="!$store.detail.history.length" class="text-sm text-muted">Noch keine Einträge.</div>
