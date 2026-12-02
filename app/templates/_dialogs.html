@@ -21,6 +21,51 @@
   </div>
 </div>
 
+{# ----------------------------------------------------------------- Auswahl (mehrere Wege) #}
+<div x-data x-cloak>
+  <div class="sheet-backdrop z-[60]" x-show="$store.choice.open" x-transition.opacity @click="$store.choice.answer(null)"></div>
+  <div class="sheet z-[61]" x-show="$store.choice.open" x-transition role="dialog">
+    <h2 class="text-lg font-bold" x-text="$store.choice.title"></h2>
+    <p class="mt-1 whitespace-pre-line text-muted" x-text="$store.choice.message"></p>
+    <div class="mt-5 grid gap-2">
+      <template x-for="o in $store.choice.options" :key="o.value">
+        <button type="button" class="btn h-auto min-h-14 w-full flex-col items-stretch gap-0.5 py-3 text-left"
+                :class="o.primary ? 'btn-primary' : (o.danger ? 'btn-secondary text-rose-600 dark:text-rose-400' : 'btn-secondary')"
+                @click="$store.choice.answer(o.value)">
+          <span class="text-base" x-text="o.label"></span>
+          <span class="text-xs font-normal opacity-80" x-show="o.hint" x-text="o.hint"></span>
+        </button>
+      </template>
+      <button type="button" class="btn btn-ghost" @click="$store.choice.answer(null)" x-text="$store.choice.cancelText"></button>
+    </div>
+  </div>
+</div>
+
+{# ----------------------------------------------------------------- Freie Leerspule wählen #}
+<div x-data="{ n: '' }" x-cloak x-effect="if ($store.reelPick.open) n = ''">
+  <div class="sheet-backdrop z-[57]" x-show="$store.reelPick.open" x-transition.opacity @click="$store.reelPick.close()"></div>
+  <div class="sheet z-[58]" x-show="$store.reelPick.open" x-transition>
+    <h2 class="text-lg font-bold">Refill auf Leerspule</h2>
+    <p class="text-sm text-muted">Nummer der Leerspule eintippen (steht auf Tag und Beutel) oder unten antippen.</p>
+    <div class="mt-4 flex gap-2">
+      <input type="number" inputmode="numeric" min="1" class="input h-14 flex-1 text-center text-3xl font-black tabular-nums"
+             x-model="n" @keydown.enter="$store.reelPick.pick(n)" placeholder="Nr.">
+      <button type="button" class="btn btn-primary h-14 px-5" :disabled="!n" @click="$store.reelPick.pick(n)">Weiter</button>
+    </div>
+    <p class="mt-2 text-sm text-rose-500" x-show="$store.reelPick.error" x-text="$store.reelPick.error"></p>
+    <p class="mt-4 mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Freie Leerspulen</p>
+    <div class="flex flex-wrap gap-2">
+      <template x-for="r in $store.reelPick.reels" :key="r.number">
+        <button type="button" class="chip" @click="$store.reelPick.pick(r.number)">
+          <span class="font-bold tabular-nums" x-text="'#' + r.number"></span><span x-text="r.reel_type_label"></span>
+        </button>
+      </template>
+      <p class="text-sm text-muted" x-show="!$store.reelPick.loading && !$store.reelPick.reels.length">Keine freien Leerspulen.</p>
+    </div>
+    <button type="button" class="btn btn-secondary mt-5 w-full" @click="$store.reelPick.close()">Abbrechen</button>
+  </div>
+</div>
+
 {# ----------------------------------------------------------------- Nummer ändern #}
 <div x-data x-cloak>
   <div class="sheet-backdrop z-[57]" x-show="$store.numberDlg.open" x-transition.opacity @click="$store.numberDlg.close()"></div>
@@ -36,7 +81,16 @@
         </div>
         <label class="label mt-5" for="numberInput">Nummer (Vorschlag: <span x-text="$store.numberDlg.suggested"></span>)</label>
         <input id="numberInput" type="number" inputmode="numeric" min="1" class="input text-center text-3xl font-bold tabular-nums h-16"
-               x-model.number="$store.numberDlg.number" @keydown.enter="$store.numberDlg.save()">
+               x-model.number="$store.numberDlg.number" @input="$store.numberDlg.numberChanged()" @keydown.enter="$store.numberDlg.save()">
+        <template x-if="$store.numberDlg.suggestion">
+          <div>
+            <p class="mt-2 rounded-xl bg-sky-500/10 px-3 py-2 text-sm text-sky-700 dark:text-sky-300" x-show="$store.numberDlg.suggestion.empty_reel">
+              Vorschlag ist die freie Leerspule #<span x-text="$store.numberDlg.suggestion.number"></span>
+              (<span x-text="$store.numberDlg.suggestion.reel_type_label"></span>) – Tag und Beutel liegen schon bereit.
+            </p>
+            <p class="mt-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300" x-show="$store.numberDlg.suggestion.warning" x-text="$store.numberDlg.suggestion.warning"></p>
+          </div>
+        </template>
         <label class="mt-4 flex items-center justify-between gap-3 rounded-xl border border-line bg-card2 px-4 py-3">
           <span><span class="font-semibold">Noch verpackt</span><span class="block text-xs text-muted">Spule liegt noch im Karton</span></span>
           <button type="button" class="toggle" :class="$store.numberDlg.packed && 'toggle-on'" @click="$store.numberDlg.packed = !$store.numberDlg.packed"><span class="toggle-knob"></span></button>
@@ -53,6 +107,14 @@
             </div>
             <button type="button" class="btn btn-danger mt-4 w-full" @click="$store.numberDlg.save(true)">
               Alte Spule archivieren und Nummer übernehmen
+            </button>
+          </div>
+        </template>
+        <template x-if="$store.numberDlg.reelConflict">
+          <div class="mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4">
+            <p class="font-semibold text-amber-600 dark:text-amber-300" x-text="$store.numberDlg.reelConflict.detail"></p>
+            <button type="button" class="btn btn-danger mt-4 w-full" @click="$store.numberDlg.save(false, true)">
+              Leerspule auflösen &amp; Nummer übernehmen
             </button>
           </div>
         </template>
@@ -136,6 +198,16 @@
             Ort „<span x-text="s.location"></span>“ ist keine gültige Nummer.
           </div>
         </dl>
+        <template x-if="s.is_empty_reel_free">
+          <div class="mt-4 rounded-2xl border border-sky-500/40 bg-sky-500/10 p-4 text-sm">
+            <p class="flex items-center gap-2 font-semibold text-sky-700 dark:text-sky-300">{{ icon("reel", "size-5") }}Leerspule · <span x-text="s.spulentyp_label"></span></p>
+            <p class="mt-1 text-muted">Nr. <b x-text="s.number"></b> ist nur für ein Refill vom Typ <span x-text="s.spulentyp_label"></span> vergebbar.</p>
+            <div class="mt-3 grid grid-cols-2 gap-2 [&_.btn]:text-sm">
+              <button type="button" class="btn btn-secondary" @click="actions.writeTag(s)" :disabled="!$store.status.scale.online">{{ icon("nfc", "size-5") }}Tag schreiben</button>
+              <button type="button" class="btn btn-secondary text-rose-500" @click="actions.dissolveReel(s)">{{ icon("trash", "size-5") }}Auflösen</button>
+            </div>
+          </div>
+        </template>
         <div class="mt-4 grid grid-cols-2 gap-2 [&_.btn]:text-sm" x-show="!s.archived">
           <button type="button" class="btn btn-success" x-show="s.state === 'verpackt'" @click="actions.unpack(s)">{{ icon("unbox", "size-5") }}Auspacken</button>
           <button type="button" class="btn btn-secondary" @click="actions.writeTag(s)" :disabled="!$store.status.scale.online">{{ icon("nfc", "size-5") }}Tag schreiben</button>
@@ -188,7 +260,8 @@
           </span>
         </button>
       </template>
-      <p class="py-6 text-center text-sm text-muted" x-show="!$store.picker.filtered().length">Keine passenden Spulen.</p>
+      <p class="py-6 text-center text-sm text-muted" x-show="$store.picker.loading">Lade …</p>
+      <p class="py-6 text-center text-sm text-muted" x-show="!$store.picker.loading && !$store.picker.filtered().length" x-text="$store.picker.q ? 'Keine passenden Spulen.' : $store.picker.empty"></p>
     </div>
     <button type="button" class="btn btn-secondary mt-4 w-full" @click="$store.picker.close(null)">Abbrechen</button>
   </div>

@@ -16,8 +16,10 @@ from .db import Database
 from .events import EventBus
 from .logging_setup import setup_logging
 from .services.inventory import InventoryService
+from .services.reels import ReelService
 from .services.scale import ScaleService
 from .services.spoolman_ws import SpoolmanWatcher
+from .services.telegram import TelegramService
 from .settings import Settings
 from .spoolman import SpoolmanClient
 
@@ -36,6 +38,8 @@ class Context:
     watcher: SpoolmanWatcher
     scale: ScaleService
     inventory: InventoryService
+    reels: ReelService
+    telegram: TelegramService
 
 
 async def build_context(db_path=None, *, start_services: bool = True, **overrides) -> Context:
@@ -63,14 +67,20 @@ async def build_context(db_path=None, *, start_services: bool = True, **override
     await inventory.load()
     watcher.add_listener(inventory.on_spool_event)
     scale.add_tag_listener(inventory.on_tag)
-    ctx = Context(db, settings, bus, tracker, spoolman, watcher, scale, inventory)
+    reels = ReelService(spoolman, settings, db)
+    telegram = TelegramService(settings, db, bus, spoolman, inventory, **overrides.get("telegram_kwargs", {}))
+    watcher.add_measurement_listener(telegram.on_measurement)
+    settings.on_change(telegram.on_settings_change)
+    ctx = Context(db, settings, bus, tracker, spoolman, watcher, scale, inventory, reels, telegram)
     if start_services:
         await watcher.start()
         await scale.start()
+        await telegram.start()
     return ctx
 
 
 async def shutdown_context(ctx: Context) -> None:
+    await ctx.telegram.stop()
     await ctx.scale.stop()
     await ctx.watcher.stop()
     await ctx.spoolman.close()

@@ -90,15 +90,42 @@
 
       {# Telegram #}
       <section class="card space-y-3 p-4">
-        <h2 class="flex items-center gap-2 font-bold">{{ icon("info", "size-5") }}Telegram <span class="badge state-leer">noch ohne Funktion</span></h2>
-        {{ secret("telegram_bot_token", "Bot-Token", "123456:ABC…") }}
+        <h2 class="flex items-center gap-2 font-bold">{{ icon("send", "size-5") }}Telegram
+          <span class="dot ml-auto" :class="tgDot()" :title="tgStatusText()"></span></h2>
+        <p class="text-sm text-muted">Liegt eine Spule beim Wiegen unter der Schwelle, fragt der Bot nach: „Leer – Leerspule behalten“, „Leer – Spule weg“ oder „Noch nicht leer“.</p>
+        <label class="flex items-center justify-between gap-3 rounded-xl border border-line bg-card2 px-4 py-3">
+          <span><span class="font-semibold">Leer-Erkennung aktiv</span><span class="block text-xs text-muted">Long Polling, kein offener Port nötig</span></span>
+          <button type="button" class="toggle" :class="s.telegram_enabled && 'toggle-on'" @click="toggleTelegram()"><span class="toggle-knob"></span></button>
+        </label>
+        {{ secret("telegram_bot_token", "Bot-Token (von @BotFather)", "123456:ABC…") }}
         <div>
           <label class="label" for="tgChat">Chat-ID</label>
           <div class="flex gap-2">
-            <input id="tgChat" class="input flex-1" x-model="form.telegram_chat_id" inputmode="numeric">
+            <input id="tgChat" class="input flex-1" x-model="form.telegram_chat_id" inputmode="numeric" placeholder="z. B. 123456789">
             <button type="button" class="btn btn-primary btn-sm h-12" @click="save(['telegram_chat_id'], 'Chat-ID')">Speichern</button>
           </div>
+          <p class="mt-1 text-xs text-muted">Nur Antworten aus diesem Chat werden angenommen.</p>
         </div>
+        <div>
+          <label class="label" for="tgThreshold">Schwelle „fast leer“ (g, Restgewicht ohne Beutel)</label>
+          <div class="flex gap-2">
+            <input id="tgThreshold" type="number" min="0" step="1" inputmode="decimal" class="input flex-1" x-model.number="form.empty_threshold_g">
+            <button type="button" class="btn btn-primary btn-sm h-12" @click="saveThreshold()">Speichern</button>
+          </div>
+        </div>
+        <div class="rounded-xl p-3 text-sm" :class="tgBox()">
+          <p class="font-semibold" x-text="tgStatusText()"></p>
+          <p class="text-xs opacity-90" x-show="$store.status.telegram.state === 'error' && $store.status.telegram.retry_in" x-text="'Neuer Versuch automatisch (alle ' + $store.status.telegram.retry_in + ' s)'"></p>
+        </div>
+        <button type="button" class="btn btn-secondary w-full" @click="testTelegram()" :disabled="testing.telegram || !s.secrets.telegram_bot_token">
+          {{ icon("send", "size-5") }}<span x-text="testing.telegram ? 'Sende …' : 'Testnachricht senden'"></span>
+        </button>
+        <template x-if="tests.telegram">
+          <div class="flex items-start gap-2 rounded-xl p-3 text-sm"
+               :class="tests.telegram.ok ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'">
+            <span x-text="tests.telegram.ok ? 'Testnachricht gesendet (@' + tests.telegram.bot + ')' : tests.telegram.error"></span>
+          </div>
+        </template>
       </section>
 
       {# Alt-Daten #}

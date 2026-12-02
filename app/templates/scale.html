@@ -69,7 +69,25 @@
     </section>
   </template>
 
-  <template x-if="tag.state === 'spool' && !spool && !stale">
+  {# Tag einer freien Leerspule: Refill drauf → Nummer übernehmen und Tag neu schreiben #}
+  <template x-if="tag.state === 'spool' && reel">
+    <section class="card border-sky-500/50 p-5">
+      <div class="flex items-start gap-4">
+        <div class="grid size-16 shrink-0 place-items-center rounded-2xl bg-sky-500/15 text-sky-500">{{ icon("reel", "size-9") }}</div>
+        <div class="min-w-0">
+          <p class="text-xs font-semibold uppercase tracking-wider text-muted">Liegt auf der Waage</p>
+          <p class="text-4xl font-black tabular-nums leading-tight">Leerspule #<span x-text="reel.number"></span></p>
+          <p class="text-sm text-muted"><span x-text="reel.spulentyp_label"></span> · <span x-text="reel.placeholder ? 'leer gekauft' : spoolTitle(reel)"></span></p>
+        </div>
+      </div>
+      <p class="mt-4 text-lg font-bold">Welches Refill kommt drauf?</p>
+      <p class="text-sm text-muted">Das Refill bekommt die Nummer <b x-text="reel.number"></b>, danach wird der Tag sofort neu beschrieben.</p>
+      <button type="button" class="btn btn-primary mt-4 h-14 w-full text-base" @click="fillReel()">{{ icon("reel") }}Refill auswählen</button>
+      <button type="button" class="btn btn-ghost btn-sm mt-2 w-full" @click="actions.details(reel)">{{ icon("info", "size-5") }}Details zur Leerspule</button>
+    </section>
+  </template>
+
+  <template x-if="tag.state === 'spool' && !spool && !stale && !reel">
     <section class="card p-8 text-center text-muted">Lade Spule #<span x-text="tag.spool_id"></span> …</section>
   </template>
 
@@ -121,9 +139,14 @@
           <p class="text-sm text-muted" x-show="tag.state === 'location'">FilaMan-Lagerort-Tag – wird von SpoolDesk nicht verwendet.</p>
         </div>
       </div>
-      <button type="button" class="btn btn-primary mt-4 w-full" x-show="tag.state !== 'location'" @click="writeForUnknown()" :disabled="!$store.status.scale.online">
-        {{ icon("tag", "size-5") }}Tag für eine Spule beschreiben
-      </button>
+      <div class="mt-4 grid gap-2" x-show="tag.state !== 'location'">
+        <button type="button" class="btn btn-primary w-full" @click="writeForUnknown()" :disabled="!$store.status.scale.online">
+          {{ icon("tag", "size-5") }}Tag für eine Spule beschreiben
+        </button>
+        <button type="button" class="btn btn-secondary w-full" @click="actions.fillReelByNumber()" :disabled="!$store.status.scale.online">
+          {{ icon("reel", "size-5") }}Refill auf Leerspule (Nummer eintippen)
+        </button>
+      </div>
     </section>
   </template>
 

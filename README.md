@@ -2,7 +2,8 @@
 
 Spulenverwaltung fürs Handy neben der Waage: SpoolDesk verbindet **[Spoolman](https://github.com/Donkie/Spoolman) 0.22.1**
 mit der **[FilaMan](https://github.com/ManuelW77/Filaman)-Waage (Firmware 2.0.10)**. Es zeigt live, welche Spule auf der
-Waage liegt, vergibt Nummern für Tags und Beutel, schreibt NFC-Tags, legt neue Spulen per KI aus Rechnungen und Fotos an
+Waage liegt, vergibt Nummern für Tags und Beutel, verwaltet wiederverwendbare Leerspulen für Refills, schreibt NFC-Tags,
+legt neue Spulen per KI aus Rechnungen und Fotos an, fragt per Telegram nach, wenn eine Spule beim Wiegen fast leer ist,
 und protokolliert jede Änderung.
 
 Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-tools) (archiviert).
@@ -14,19 +15,28 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
 | ![Beschriften](screenshots/05-beschriften.png) | ![Tag schreiben](screenshots/06-tag-schreiben.png) | ![Import](screenshots/07-import.png) |
 | **Verlauf** | **Einstellungen** | **Erster Start** |
 | ![Verlauf](screenshots/08-verlauf.png) | ![Einstellungen](screenshots/09-einstellungen.png) | ![Setup](screenshots/01-setup.png) |
+| **Leerspulen** | **Waage: Leerspule + Refill** | **Archivieren mit zwei Wegen** |
+| ![Leerspulen](screenshots/12-leerspulen.png) | ![Waage Leerspule](screenshots/13-waage-leerspule.png) | ![Archivieren](screenshots/14-archivieren.png) |
+| **Leerspule anlegen** | **Telegram** | |
+| ![Leerspule anlegen](screenshots/15-leerspule-anlegen.png) | ![Telegram](screenshots/16-telegram.png) | |
 
 ## Funktionen
 
 - **Waage (Startseite):** Verbindungsstatus und die aufliegende Spule live (Nummer, Hersteller, Material, Farbe als
   großes Farbfeld, Restgewicht aus Spoolman – wird nach dem Lesen automatisch nachgeladen, sobald FilaMan das Gewicht
   geschickt hat). Aktionen je nach Zustand: *Auspacken*, *Nummer vergeben*, *Tag neu schreiben*, *Archivieren*,
-  *Details*. Bei unbekanntem oder leerem Tag: Angebot, ihn für eine Spule zu beschreiben.
-- **Spulen:** Liste mit Filter nach Zustand und Suche nach Nummer/Hersteller/Farbe. Pro Spule *Auspacken*,
-  *Tag schreiben*, *Nummer ändern*, *Archivieren* (mit Bestätigung) und *Details* mit Zeitleiste aus dem Verlauf.
-- **Beschriften:** alle unbeschrifteten Spulen; Spule wählen → nächste freie Nummer wird vorgeschlagen (frei editierbar)
-  → *Speichern & Tag schreiben* oder *Nur Nummer speichern* (geht auch ohne Waage). Danach geht es automatisch mit der
-  nächsten Spule weiter (Serienmodus). Ist die Nummer schon belegt, zeigt SpoolDesk die Spule an und bietet
-  *alte Spule archivieren und Nummer übernehmen* an – nur nach Bestätigung.
+  *Details*. Bei unbekanntem oder leerem Tag: Angebot, ihn für eine Spule zu beschreiben oder ein *Refill auf eine
+  Leerspule* zu setzen (Nummer eintippen). Liegt eine **freie Leerspule** auf, fragt die Startseite „welches Refill kommt
+  drauf?“ – siehe [Leerspulen](#leerspulen).
+- **Spulen:** Liste mit Filter nach Zustand (inkl. *Leerspulen*) und Suche nach Nummer/Hersteller/Farbe. Pro Spule
+  *Auspacken*, *Tag schreiben*, *Nummer ändern*, *Archivieren* (zwei Wege, siehe unten) und *Details* mit Zeitleiste aus
+  dem Verlauf. Oben steht die nächste freie Nummer und „Leerspulen frei: Standard 4, 12 · ABS/ASA 17“.
+- **Beschriften:** alle unbeschrifteten Spulen; Spule wählen → Nummer wird vorgeschlagen (Refill: passende freie
+  Leerspule, sonst die nächste normale Nummer; frei editierbar) → *Speichern & Tag schreiben* oder *Nur Nummer speichern*
+  (geht auch ohne Waage). Danach geht es automatisch mit der nächsten Spule weiter (Serienmodus). Ist die Nummer schon
+  belegt, zeigt SpoolDesk die Spule an und bietet *alte Spule archivieren und Nummer übernehmen* an – nur nach
+  Bestätigung. Button *Leerspule anlegen* für leer gekaufte Spulen.
+- **Leerspule anlegen** (Mehr → Leerspule anlegen): leer gekaufte Spule mit Typ, Nummer und Tag erfassen, Serienmodus.
 - **Import (KI):** Fotos (Etikett/Karton), Screenshots (auch per **Strg+V** einfügbar), PDF-Rechnungen oder Freitext → OpenRouter → bearbeitbare
   Vorschlagsliste (Hersteller, Material, Produktlinie, Farbname, Menge, Gewicht, Preis, Artikelnummer). Zuordnung je
   Position: 1. vorhandenes Filament in Spoolman, 2. SpoolmanDB, 3. neu anlegen. Je Position gibt es einen Schalter
@@ -38,8 +48,10 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
   Spoolman-Verbindung weg/da. Filter nach Nummer, Spool-ID, Quelle, Art und Zeitraum.
 - **Inventur** (Mehr → Inventur): alle Spulen wiegen bzw. bestätigen, danach auswerten (Beutelgewicht abziehen,
   Abweichungen prüfen) und erst dann gesammelt in Spoolman übernehmen – siehe [Inventur](#inventur).
-- **Einstellungen:** Spoolman-URL und Waagen-IP mit Test-Button, OpenRouter-API-Key und Modell, Telegram-Bot-Token und
-  Chat-ID (nur gespeichert, noch ohne Funktion), Passwort ändern, Verlauf löschen, Übernahme von Alt-Daten.
+- **Telegram:** liegt eine Spule beim Wiegen unter der Schwelle (Standard 10 g), fragt ein Bot „Komplett leer?“ mit den
+  Antworten *Leer – Leerspule behalten*, *Leer – Spule weg* und *Noch nicht leer* – siehe [Telegram](#telegram).
+- **Einstellungen:** Spoolman-URL und Waagen-IP mit Test-Button, OpenRouter-API-Key und Modell, Telegram (Schalter,
+  Bot-Token, Chat-ID, Schwelle, Testnachricht, Status), Passwort ändern, Verlauf löschen, Übernahme von Alt-Daten.
 - **Live:** Status von Waage und Spoolman auf jeder Seite (Server-Sent Events). Beide Verbindungen verbinden sich
   selbst neu (Backoff 5 s → max. 60 s, ohne Log-Spam); ein Tipp auf den Status-Punkt verbindet sofort.
 - Mobile-first, Dark Mode (umschaltbar), große Touch-Flächen, Bottom-Navigation, Toasts und eigene
@@ -56,6 +68,7 @@ Den Spulenzustand speichert ausschließlich Spoolman – SpoolDesk hat keine eig
 | Verpackt | `true` | Nummer | `false` |
 | Im Einsatz | `false` | Nummer | `false` |
 | Leer | egal | egal | `true` |
+| Leerspule (frei) | egal | Nummer | `true`, dazu `extra.leerspule = true` und die Nummer hat keine aktive Spule |
 
 - `location` = die handgeschriebene Nummer auf NFC-Tag und Minigrip-Beutel.
 - Beschriftet ist eine Spule erst mit **Nummer und NFC-Tag**. Fehlt der Tag (z. B. „Nur Nummer speichern“ ohne Waage),
@@ -67,10 +80,113 @@ Den Spulenzustand speichert ausschließlich Spoolman – SpoolDesk hat keine eig
   (`POST /api/v1/field/spool/verpackt`), falls es fehlt.
 - Spulen ohne `verpackt`-Feld (Altbestand) gelten als nicht verpackt; Spulen ohne gültige Nummer (leer oder z. B.
   „Verpackt“) erscheinen als *Unbeschriftet*.
-- **Nächste freie Nummer:** kleinste positive Ganzzahl, die keine nicht-archivierte Spule als `location` hat
-  (verpackte Spulen zählen als belegt). Ohne Lücke ergibt das automatisch „höchste Nummer + 1“.
-- **Archivieren** setzt `archived=true` und leert `extra.nfc_id`, damit Beutel und Tag sauber wiederverwendet werden
-  können. Die Nummer ist danach frei.
+- Weitere Spool-Extra-Felder, die SpoolDesk bei Bedarf anlegt: `refill` (boolean, Refill ohne Spule bzw. mit Spule),
+  `leerspule` (boolean) und `spulentyp` (Text, `standard` oder `abs_asa`).
+- **Spulentyp:** `abs_asa`, wenn das Material (Großschreibung, ohne Leerzeichen am Rand) mit „ABS“ oder „ASA“ beginnt
+  (ABS-GF, ASA Aero …), sonst `standard`. Fehlt `spulentyp` an einer Leerspule, wird er aus dem Material abgeleitet.
+- **Freie Leerspule:** archivierte Spule mit `leerspule=true` und gültiger Nummer, wenn keine nicht-archivierte Spule
+  diese Nummer hat. Haben mehrere archivierte Spulen dieselbe Nummer und `leerspule=true`, zählt die mit der höchsten ID
+  (Typ und Herkunft kommen von ihr). Die UI zeigt sie als „Leerspule“ (der interne Zustand bleibt „Leer“).
+
+### Nummernvergabe
+
+- **Nächste normale Nummer:** kleinste positive Ganzzahl, die weder eine nicht-archivierte Spule noch eine freie
+  Leerspule hat (verpackte Spulen zählen als belegt, archivierte ohne Leerspulen-Flag nicht). Ohne Lücke ergibt das
+  automatisch „höchste Nummer + 1“.
+- **Vorschlag je Spule** (`GET /api/next-number?spool_id=…`):
+  - *Refill* (`refill=true`): kleinste freie Leerspule mit passendem Spulentyp. Gibt es keine, kommt die nächste normale
+    Nummer mit dem Hinweis „Keine freie Leerspule (Typ X) – Nummer N ist neu“.
+  - *Mit Spule* (`refill=false`): nächste normale Nummer – nie eine Leerspule.
+  - *Unbekannt* (Altbestand ohne `refill`): die UI fragt vorher „Refill oder mit Spule?“ und schreibt das Feld.
+- **Prüfung beim Speichern:** Ist die Nummer eine freie Leerspule und die Spule kein Refill oder vom falschen Typ, lehnt
+  SpoolDesk mit 409 ab („Nr. 12 ist eine ABS/ASA-Leerspule, nur für ABS/ASA-Refills“). Bewusste Ausnahme:
+  *Leerspule auflösen & Nummer übernehmen* (Bestätigungsdialog, `dissolve_empty_reel=true`).
+- Bekommt eine Spule die Nummer einer freien Leerspule, setzt SpoolDesk `leerspule=false` an allen archivierten Spulen
+  mit dieser Nummer und fragt danach „Tag jetzt neu beschreiben?“ (der Tag zeigt noch auf die alte Spule).
+- Die Übernahme der Nummer einer **aktiven** Spule (*alte Spule archivieren und Nummer übernehmen*) bleibt ein normales
+  Archivieren ohne Leerspulen-Flag.
+
+### Archivieren mit zwei Wegen
+
+Überall, wo archiviert wird (Spulenliste, Details, Waage, Inventur-Liste „Offen“), fragt SpoolDesk:
+
+- **Leer – Leerspule behalten** (Standard): `archived=true`, `leerspule=true`, `spulentyp` aus dem Material, die
+  Nummer (`location`) bleibt, `nfc_id` wird geleert. Die Nummer ist danach nur noch für ein passendes Refill vergebbar.
+  Ohne gültige Nummer gibt es diese Option nicht.
+- **Spule weg – Nummer wird frei:** wie bisher; `leerspule=false`, falls gesetzt.
+
+Beim Übernehmen einer Inventur werden fehlende Spulen immer mit „Spule weg“ archiviert. API:
+`POST /api/spools/{id}/archive` mit `{"confirm": true, "keep_reel": true|false}`.
+
+## Leerspulen
+
+Fast alle Spulen sind Bambu-Refills. Wird eine Spule leer, bleibt die Plastikspule mit NFC-Tag, Beutel und Nummer übrig –
+diese Nummer darf nur noch für ein Refill vergeben werden, das auf genau diese Spule kommt. ABS/ASA-Leerspulen nur für
+ABS/ASA-Refills.
+
+- **Übersicht:** Spulen → Filter *Leerspulen* zeigt Nummer, Typ, seit wann (Archivierdatum aus dem Verlauf, sonst leer)
+  und Herkunft („leer gekauft“ oder das bisherige Filament). *Leerspule auflösen* (z. B. kaputt oder verschenkt) setzt
+  nach Bestätigung `leerspule=false`, die Nummer ist dann frei.
+- **Leer gekaufte Spulen anlegen** (Mehr → *Leerspule anlegen* oder Button auf *Beschriften*): Spulentyp wählen →
+  vorgeschlagene Nummer (nächste normale) prüfen → *Speichern & Tag schreiben* oder *Nur Nummer speichern* → *Noch eine
+  Leerspule* (gleicher Typ) oder *Fertig*. Nummern aktiver Spulen und freier Leerspulen werden abgelehnt.
+  Technik: Spoolman verlangt eine `filament_id`, deshalb legt SpoolDesk einmalig das Platzhalter-Filament
+  „Leerspule (SpoolDesk)“ an (Dichte 1,24, Durchmesser 1,75, ohne Hersteller, Material und Farbe) und merkt sich seine
+  ID (`leerspule_filament_id`); fehlt es in Spoolman, wird es neu angelegt. Die Spule entsteht per `POST /spool` direkt
+  archiviert (`location`=Nummer, `initial_weight=0`, `leerspule=true`, `spulentyp`). Der Tag wird wie gewohnt über die
+  Waage geschrieben (FilaMan-Payload mit leerem Material/Hersteller und Farbe `FFFFFF`). Das Platzhalter-Filament taucht
+  im KI-Import nie als Treffer auf und zählt nicht in den Spulen-Statistiken.
+- **Waage: Leerspule mit Refill auflegen.** Liest die Waage den Tag einer freien Leerspule, zeigt die Startseite
+  „Leerspule #N (Typ) – welches Refill kommt drauf?“. Zur Auswahl stehen nur unbeschriftete Refills mit passendem
+  Spulentyp (sonst ein klarer Hinweis). Nach der Bestätigung bekommt das Refill die Nummer N (`leerspule=false` an der
+  alten Spule) und der Tag wird sofort für das Refill neu geschrieben. Hängt dieselbe UID noch an der alten Spule, wird
+  sie dort geleert.
+- **Leerer/unbekannter Tag:** zusätzlich *Refill auf Leerspule (Nummer eintippen)* – freie Leerspule per Nummer oder
+  Antippen wählen, dann wie oben.
+- **Inventur:** Der Tag einer freien Leerspule ist kein Problem: neutral „Leerspule #N – nicht Teil der Inventur“
+  (blaue Karte), nicht unter „Probleme“.
+
+## Telegram
+
+Liegt eine Spule beim Wiegen unter der Schwelle, schickt ein Telegram-Bot:
+„Spule #12 · Bambu Lab PLA Basic Jade White · noch 7 g (Schwelle 10 g). Komplett leer?“ mit den Buttons
+*Leer – Leerspule behalten* | *Leer – Spule weg* | *Noch nicht leer* (ohne Nummer fehlt der erste Button).
+
+**Einrichtung**
+
+1. In Telegram mit [@BotFather](https://t.me/BotFather) `/newbot` ausführen und den Bot-Token kopieren.
+2. Dem neuen Bot eine Nachricht schreiben (sonst darf er dir nichts schicken).
+3. Chat-ID herausfinden, z. B. mit [@userinfobot](https://t.me/userinfobot) (für Gruppen: Bot hinzufügen, die ID beginnt
+   mit `-100`).
+4. In SpoolDesk → Einstellungen → Telegram: Bot-Token und Chat-ID speichern, Schwelle prüfen (Standard 10 g,
+   Restgewicht ohne Beutel), *Leer-Erkennung aktiv* einschalten, *Testnachricht senden*.
+
+**Verhalten**
+
+- Gefragt wird nur nach einer **Messung der Waage** (Spoolman-Event mit geändertem Restgewicht und Quelle „Waage“ –
+  auch wenn die Messung erst nachträglich über die Tag-Meldung der Waage zugeordnet wird), wenn das Restgewicht unter der
+  Schwelle liegt, die Spule nicht archiviert ist, Telegram aktiv und konfiguriert ist und **keine Inventur** läuft.
+  Gewogen wird ohne Beutel, es gibt keinen Abzug.
+- Je Spule gibt es höchstens eine offene Frage. Eine neue Waagen-Messung macht die alte ungültig (Nachricht wird zu
+  „ersetzt durch neue Messung“, Buttons weg) und stellt ggf. eine neue. *Noch nicht leer* schließt nur diese Frage –
+  beim nächsten Wiegen unter der Schwelle wird wieder gefragt.
+- Beim Antippen prüft SpoolDesk: Antwort aus der gespeicherten Chat-ID (sonst ignoriert und geloggt), Frage bekannt,
+  offen und höchstens 7 Tage alt, Spule laut Spoolman **noch aktiv und noch unter der Schwelle** (sonst z. B.
+  „Inzwischen 85 g – nicht archiviert“). Dann wird archiviert (zwei Wege wie oben), die Nachricht mit dem Ergebnis
+  bearbeitet („✓ Archiviert – Nr. 12 ist jetzt Leerspule (Standard), nur für Refill“) und der Tipp immer per
+  `answerCallbackQuery` beantwortet.
+- Im Verlauf erscheinen diese Aktionen mit der Quelle **Telegram** (auch das resultierende Spoolman-Event).
+- **Long Polling** über `getUpdates` (Timeout 50 s, nur `callback_query`), kein Webhook, kein offener Port. Der Offset
+  steht in den Settings. Reconnect mit Backoff (5 s → max. 60 s, ohne Log-Spam); Neustart bei Änderung von Token,
+  Chat-ID oder Schalter, ohne Token oder bei „aus“ gestoppt.
+- **HTTP 409** bei `getUpdates` heißt: Für den Bot ist ein Webhook gesetzt oder ein anderes Programm pollt mit demselben
+  Token. Status: „Anderer Poller oder Webhook aktiv (HTTP 409)“ – dann den anderen Poller stoppen bzw. den Webhook mit
+  `https://api.telegram.org/bot<TOKEN>/deleteWebhook` löschen, oder für SpoolDesk einen eigenen Bot anlegen.
+- `callback_data` enthält nur ein zufälliges Token (`secrets.token_urlsafe(16)`) plus Aktionskürzel; die Zuordnung steht
+  in der SQLite-Tabelle `telegram_prompt` (`token`, `spool_id`, `chat_id`, `message_id`, `weight`, `text`, `created`,
+  `status` open/done/expired/replaced, `result`).
+- Der Bot-Token wird nie an den Browser gegeben und nie geloggt: Er steht in der Request-URL, die httpx loggt – ein
+  Logging-Filter maskiert `bot<token>` (auch nackte Token, z. B. in SQL-Debug-Logs).
 
 ## Inventur
 
@@ -94,11 +210,12 @@ Statuskarte zeigt, was passiert:
 | grün | Messung angekommen – runternehmen (Ton + Vibration) |
 | orange | Tag gelesen, aber nach 15 s keine Messung – nochmal auflegen |
 | rot | leerer/unbekannter Tag oder Tag einer archivierten/nicht existierenden Spule (anderer Ton, wird gesammelt) |
+| dunkelblau | Tag einer freien Leerspule – nicht Teil der Inventur, kein Problem |
 | blau | Spule schon erfasst – eine neue Messung überschreibt die alte |
 
 Spulen ohne Messung lassen sich manuell bestätigen (Ziffernfeld „Nummer eintippen“, „Ohne Nummer“ oder direkt in der
 Liste „Offen“, die Restgewicht, Hersteller und Spoolman-ID zeigt). Leere bzw. nicht mehr vorhandene Spulen lassen sich
-dort auch sofort archivieren (mit Bestätigung, wie überall: NFC-ID wird geleert) – sie fallen dann aus „Offen“ und
+dort auch sofort archivieren (zwei Wege *Leerspule behalten* / *Spule weg*, NFC-ID wird geleert) – sie fallen dann aus „Offen“ und
 werden beim Übernehmen nicht mehr angefasst. Die letzten drei
 Erfassungen haben „Rückgängig“. Ton/Vibration sind abschaltbar; der Bildschirm wird per Wake Lock wach gehalten (nur
 unter HTTPS möglich – sonst gibt es einen einmaligen Hinweis, die Bildschirmsperre am Handy hochzusetzen).
@@ -108,11 +225,12 @@ Je gewogener Spule: *Messung − Beutel* (Default), *Messung ohne Abzug* oder *W
 Spulen – dort wurde der Karton gewogen). Markiert werden „schwerer als Startgewicht“ und „seit Messung anderweitig
 geändert“. Darunter: nur bestätigte Spulen, Probleme (unbekannte Tags, gefundene archivierte Spulen) und fehlende Spulen
 (weder gewogen noch bestätigt) mit Checkbox „archivieren“ (Default an), dazu die Summe Restgewicht vorher/nachher.
+Tags freier Leerspulen stehen nicht unter „Probleme“.
 
 **3. Übernehmen.** Nach Bestätigung bekommt jede gewogene Spule per PATCH absolute Werte: `initial_weight`,
 `first_used`, `last_used` wie vor der Inventur und `used_weight` = Startgewicht − Ergebnis (bzw. der alte Verbrauch bei
 „Wert vor Inventur“). Ergebnisse werden auf 0 … Startgewicht begrenzt. Fehlende, angehakte Spulen werden archiviert
-(NFC-ID wird geleert). Bestätigte Spulen bleiben unverändert. Fehler werden je Spule gesammelt und lassen sich erneut
+(NFC-ID wird geleert; „Spule weg“ – die Nummer wird frei, keine Leerspule). Bestätigte Spulen bleiben unverändert. Fehler werden je Spule gesammelt und lassen sich erneut
 versuchen. Am Ende entsteht ein kopierbarer Bericht, der auf `/inventur` einsehbar bleibt; jeder Schritt steht im Verlauf.
 
 **Abbrechen:** wahlweise gewogene Spulen auf den Stand vor der Inventur zurücksetzen (Default) oder ohne Änderungen
@@ -194,7 +312,8 @@ Alle Einstellungen liegen in SQLite (`/app/data/spooldesk.db`) und werden über 
   Container meist nicht. Am besten im Router eine feste IP für die Waage vergeben.
 - **OpenRouter-API-Key + Modell** (Default `google/gemini-2.5-flash`, frei änderbar; das Modell muss Bilder und PDFs
   verarbeiten können).
-- **Telegram Bot-Token + Chat-ID:** werden nur gespeichert, es gibt noch keine Funktion dazu.
+- **Telegram:** Schalter *Leer-Erkennung aktiv*, Bot-Token (Secret), Chat-ID, Schwelle `empty_threshold_g` (Standard
+  10 g, Zahl ≥ 0), *Testnachricht senden* und Status (verbunden / Fehler mit Text) – siehe [Telegram](#telegram).
 - **Secrets** (API-Key, Bot-Token) werden nie an den Browser zurückgegeben – nur „gesetzt ●●●●“ mit *Ersetzen*/*Löschen*.
 - **Passwort ändern** (meldet alle anderen Geräte ab), **Verlauf löschen** (mit Bestätigung).
 - **Alt-Daten übernehmen:** erscheint, wenn aktive Spulen den Ort „Verpackt“ haben (alte Konvention). Übernehmen setzt
@@ -212,8 +331,16 @@ Persistente Daten: `data/` (SQLite: Einstellungen, Sessions, Verlauf, letzter Sp
 
 ## Entscheidungen
 
-- **Python 3.13 + FastAPI, ohne ORM:** `aiosqlite` mit vier kleinen Tabellen (`settings`, `sessions`, `history`,
-  `spool_snapshot`) ist schlanker als SQLAlchemy/SQLModel und reicht völlig.
+- **Python 3.13 + FastAPI, ohne ORM:** `aiosqlite` mit wenigen kleinen Tabellen (`settings`, `sessions`, `history`,
+  `spool_snapshot`, Inventur-Tabellen, `telegram_prompt`) ist schlanker als SQLAlchemy/SQLModel und reicht völlig.
+- **Leerspulen nur in Spoolman:** keine eigene Tabelle – eine Leerspule ist eine archivierte Spule mit `leerspule=true`.
+  Dadurch bleiben Verlauf, Tag und Nummer an der echten Spule hängen; leer gekaufte Spulen brauchen dafür das
+  Platzhalter-Filament. Am echten Spoolman 0.22.1 nachgeprüft: `POST /spool` mit `archived=true` und Extras geht, ein
+  Filament ohne Hersteller/Material geht, und PATCH (auch FilaMans `nfc_id`-PATCH) an archivierten Spulen ist nicht
+  gesperrt und lässt die übrigen Extras stehen.
+- **Telegram per httpx statt Bibliothek:** vier Bot-API-Methoden (`getUpdates`, `sendMessage`, `editMessageText`,
+  `answerCallbackQuery`) brauchen keine neue Abhängigkeit. Telegram-Aufrufe laufen im Hintergrund, damit der
+  Spoolman-Watcher nicht blockiert.
 - **Extra-Felder immer zusammenführen:** Im Code von Spoolman v0.22.1 (`database/spool.py: update`) ersetzt ein PATCH mit
   `extra` – anders als die API-Doku behauptet – nur die übergebenen Keys (am echten 0.22.1 nachgeprüft). SpoolDesk liest
   trotzdem immer zuerst die Spule, führt `extra` zusammen und schreibt das komplette Dict. Das ist in beiden Fällen
@@ -230,8 +357,10 @@ Persistente Daten: `data/` (SQLite: Einstellungen, Sessions, Verlauf, letzter Sp
   Erfolg erst, wenn der Tag wieder entfernt wurde – die UI sagt deshalb „Tag von der Waage nehmen“.
 - **Waagen-Test nutzt die bestehende Verbindung**, wenn dieselbe IP schon online ist, damit FilaMan nicht unnötig sein
   Verbindungs-Artefakt verschickt. Heartbeat alle 10 s, Verbindung gilt nach 25 s ohne Nachricht als tot.
-- **Quellen-Heuristik im Verlauf:** *Tool* = SpoolDesk hat die Spule in den letzten 10 s selbst geändert (Anlegen wird
-  über einen „Anlage läuft“-Marker erkannt, weil Spoolman das `added`-Event vor der HTTP-Antwort schickt); *Waage* =
+- **Quellen-Heuristik im Verlauf:** *Tool* = SpoolDesk hat die Spule in den letzten 10 s selbst geändert; *Telegram*
+  = dasselbe, aber über eine Bot-Antwort ausgelöst (der Marker trägt seine Quelle, gesetzt über
+  `SpoolmanClient.acting_as`). Anlegen wird über einen „Anlage läuft“-Marker erkannt, weil Spoolman das
+  `added`-Event vor der HTTP-Antwort schickt. *Waage* =
   dieselbe `sm_id` wurde in den letzten 30 s per `nfcData` gelesen bzw. FilaMan setzt gerade beim Schreiben die
   `nfc_id`; sonst *Andere*. Der „Vorher“-Stand je Spule wird in SQLite gehalten; nach einer Verbindungsunterbrechung
   gleicht SpoolDesk ab und vermerkt verpasste Änderungen als *Andere* („während Verbindungsunterbrechung“).
@@ -286,4 +415,9 @@ Waage und Spoolman (echte WebSocket-Server), Login/Setup/Schutz der Routen, Secr
 keine doppelten Filamente), Inventur (alle drei Optionen inkl. Clamp und `reset_initial_weight`, Messungen nur von der
 Waage und nur während aktiver Inventur, letzte Messung zählt, Rückgängig, manuelles Bestätigen, Fortsetzen nach
 Neustart, PATCH-Payloads beim Übernehmen, Archivieren fehlender, Abbrechen mit/ohne Zurücksetzen, „anderweitig
-geändert“, Fehler sammeln und erneut versuchen).
+geändert“, Fehler sammeln und erneut versuchen), Leerspulen (Spulentyp, freie Leerspulen inkl. doppelter Nummern,
+Vorschläge für Refill/mit Spule/Altbestand, 409 bei falschem Typ bzw. Nicht-Refill, Ausnahme per `dissolve_empty_reel`,
+Archivieren mit/ohne Leerspule, Leerspule anlegen inkl. Platzhalter-Filament, Tag schreiben auf die archivierte
+Dummy-Spule mit Fake-FilaMan, Inventur), Telegram (nur Waagen-Messungen inkl. nachträglich zugeordneter, Schwelle,
+Inventur, Ersetzen, fremde Chat-ID, unbekanntes/abgelaufenes Token, Zustand vor der Aktion, Nachricht bearbeiten,
+Token nicht im Log, 409 → Status).

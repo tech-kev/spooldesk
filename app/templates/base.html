@@ -59,7 +59,7 @@
       </a>
       {% endfor %}
       <button type="button" @click="$store.ui.more = true"
-              class="flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold {{ 'text-accent' if page in ('verlauf', 'einstellungen', 'inventur') else 'text-muted' }}">
+              class="flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold {{ 'text-accent' if page in ('verlauf', 'einstellungen', 'inventur', 'leerspule') else 'text-muted' }}">
         {{ icon("more", "size-6") }}Mehr
       </button>
     </div>
@@ -72,6 +72,7 @@
       <div class="mx-auto mb-4 h-1.5 w-12 rounded-full bg-line sm:hidden"></div>
       <div class="grid gap-2">
         <a href="/inventur" class="btn btn-secondary justify-start">{{ icon("scale") }}Inventur</a>
+        <a href="/leerspule" class="btn btn-secondary justify-start">{{ icon("reel") }}Leerspule anlegen</a>
         <a href="/verlauf" class="btn btn-secondary justify-start">{{ icon("history") }}Verlauf</a>
         <a href="/einstellungen" class="btn btn-secondary justify-start">{{ icon("settings") }}Einstellungen</a>
         <button type="button" class="btn btn-secondary justify-start" @click="$store.ui.toggleTheme()">

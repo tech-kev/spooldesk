@@ -14,6 +14,7 @@ const INV_CARD = {
   measured: { cls: "bg-emerald-500 text-white", title: "Fertig – runternehmen", hint: "Messung angekommen" },
   timeout: { cls: "bg-orange-500 text-white", title: "Nochmal auflegen", hint: "Tag gelesen, aber keine Messung nach 15 s" },
   error: { cls: "bg-rose-600 text-white", title: "Problem", hint: "" },
+  reel: { cls: "bg-sky-800 text-white", title: "Leerspule", hint: "nicht Teil der Inventur" },
 };
 
 // Kurze Töne per WebAudio (kein Audio-File nötig)
@@ -189,17 +190,13 @@ function inventoryPage() {
     stateLabel(s) { return { open: "offen", weighed: "gewogen", confirmed: "bestätigt", archived: "archiviert" }[s] || s; },
     async archiveItem(item) {
       const name = item.number ? "#" + item.number : spoolTitle(item);
-      const ok = await Alpine.store("confirm").ask({
-        title: `${name} archivieren?`,
-        message: `${spoolTitle(item)} (${item.vendor || "ohne Hersteller"}, ${fmtWeight(item.before_remaining)}) wird sofort in Spoolman archiviert. ` +
-          "Die Nummer wird frei und die NFC-ID geleert.\nDas passiert jetzt – nicht erst beim Übernehmen.",
-        confirmText: "Archivieren", danger: true,
-      });
-      if (!ok || this.confirming) return;
+      const keep = await actions.askArchiveMode({ ...item, id: item.spool_id },
+        `${fmtWeight(item.before_remaining)} laut Spoolman. Das passiert sofort – nicht erst beim Übernehmen.`);
+      if (keep === null || this.confirming) return;
       this.confirming = item.spool_id;
       try {
-        await api("POST", `/api/inventory/items/${item.spool_id}/archive-now`, { confirm: true });
-        toast(`${name} archiviert`, "success");
+        await api("POST", `/api/inventory/items/${item.spool_id}/archive-now`, { confirm: true, keep_reel: keep });
+        toast(keep ? `${name} archiviert – Leerspule behalten (nur für Refill)` : `${name} archiviert – Nummer frei`, "success");
         const local = this.items.find((i) => i.spool_id === item.spool_id);
         if (local) local.state = "archived";
         await this.reloadItems();
