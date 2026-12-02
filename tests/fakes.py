@@ -53,6 +53,13 @@ class FakeSpoolman:
         self.spools[sid] = s
         return s
 
+    def measure(self, sid: int, gross: float) -> dict:
+        """Wie Spoolman 0.22.1 measure (vereinfacht): Rest = Brutto − Leergewicht, nicht unter 0."""
+        spool = self.spools[sid]
+        net = max(0.0, gross - (spool.get("spool_weight") or 0.0))
+        return self.patch(sid, {"remaining_weight": net, "used_weight": spool["initial_weight"] - net,
+                                "last_used": "2026-12-02T14:52:14Z", "first_used": "2026-12-02T14:52:14Z"})
+
     def _emit(self, etype: str, spool: dict) -> None:
         event = {"type": etype, "resource": "spool", "date": "2026-01-01T00:00:00Z", "payload": copy.deepcopy(spool)}
         for cb in list(self.listeners):
@@ -122,9 +129,7 @@ class FakeSpoolman:
                 return ok(copy.deepcopy(spool))
             if path.startswith("/spool/") and path.endswith("/measure"):
                 sid = int(path.split("/")[2])
-                spool = self.spools[sid]
-                net = body["weight"] - spool["spool_weight"]
-                return ok(copy.deepcopy(self.patch(sid, {"remaining_weight": net, "used_weight": 1000 - net})))
+                return ok(copy.deepcopy(self.measure(sid, body["weight"])))
             if path.startswith("/spool/"):
                 sid = int(path.split("/")[2])
                 if sid not in self.spools:
@@ -182,7 +187,7 @@ class FakeFilaMan:
 
     def __init__(self, spoolman: FakeSpoolman | None = None, *, uid: str = "4:a1:b2:c3:d4:e5:f6",
                  tag_present: bool = True, busy: bool = False, write_delay: float = 0.05,
-                 removal_delay: float = 0.05, respond_heartbeat: bool = True) -> None:
+                 removal_delay: float = 0.05, respond_heartbeat: bool = True, patch_nfc: bool = True) -> None:
         self.spoolman = spoolman
         self.uid = uid
         self.tag_present = tag_present
@@ -190,6 +195,7 @@ class FakeFilaMan:
         self.write_delay = write_delay
         self.removal_delay = removal_delay
         self.respond_heartbeat = respond_heartbeat
+        self.patch_nfc = patch_nfc            # False: "geschrieben" melden, aber nfc_id nie an Spoolman schicken
         self.clients: set = set()
         self.received: list[dict] = []
         self.server = None
@@ -258,8 +264,9 @@ class FakeFilaMan:
             await self.broadcast({"type": "nfcData", "payload": {}})
             return
         await self.broadcast({"type": "nfcData", "payload": {"info": "Tag erfolgreich geschrieben"}})
-        if self.spoolman is not None:
+        sid = int(payload["sm_id"])
+        if self.spoolman is not None and self.patch_nfc:
             # FilaMan: PATCH {"extra":{"nfc_id":"\"<uid>\""}}
-            self.spoolman.patch(int(payload["sm_id"]), {"extra": {"nfc_id": json.dumps(self.uid)}})
+            self.spoolman.patch(sid, {"extra": {"nfc_id": json.dumps(self.uid)}})
         await asyncio.sleep(self.removal_delay)
         await self.broadcast({"type": "writeNfcTag", "success": 1})

@@ -164,3 +164,45 @@ async def test_tag_read_after_weight_claims_history_for_scale(online, filaman):
     await asyncio.sleep(0.1)
     rows = await online.db.query_history(spool_id=spool["id"], kind="spool")
     assert rows[0]["source"] == logic.SOURCE_SCALE
+
+
+# ---------------------------------------------------------------------------
+# Abgleich mit Spoolman am Ende
+# ---------------------------------------------------------------------------
+
+
+async def test_write_reports_failure_when_spoolman_has_no_nfc(online, filaman):
+    filaman.patch_nfc = False   # Firmware meldet "geschrieben", schickt die nfc_id aber nicht an Spoolman
+    spool = online.fake.add_spool(location="16", extra={"verpackt": "true"})
+    with pytest.raises(ScaleError, match="keine NFC-ID"):
+        await online.scale.write_tag(spool["id"])
+    assert logic.nfc_id(online.fake.spools[spool["id"]]) == ""
+    rows = await online.db.query_history(kind="scale")
+    assert rows[0]["action"] == "tag_write_failed" and "keine NFC-ID" in rows[0]["message"]
+    assert not any(r["action"] == "tag_write_ok" for r in rows)
+    # erneut versuchen klappt, sobald FilaMan die ID schickt
+    filaman.patch_nfc = True
+    result = await online.scale.write_tag(spool["id"])
+    assert result["ok"] and result["verified"] and logic.nfc_id(online.fake.spools[spool["id"]]) == filaman.uid
+
+
+
+
+
+async def test_reused_tag_reports_released_spool(online, filaman):
+    first = online.fake.add_spool(location="25", extra={"nfc_id": json.dumps(filaman.uid)})
+    second = online.fake.add_spool(location="29", extra={})
+    result = await online.scale.write_tag(second["id"])
+    assert result["released"] == [{"id": first["id"], "number": 25, "label": logic.label_of(first)}]
+    assert logic.nfc_id(online.fake.spools[first["id"]]) == ""
+    rows = await online.db.query_history(spool_id=first["id"], kind="scale")
+    assert rows[0]["action"] == "tag_released"
+
+
+async def test_rewrite_same_tag_same_spool_is_quick(online, filaman):
+    spool = online.fake.add_spool(location="5", extra={"nfc_id": json.dumps(filaman.uid)})
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    result = await online.scale.write_tag(spool["id"])
+    assert result["ok"] and result["nfc_id"] == filaman.uid and result["released"] == []
+    assert loop.time() - start < 1.5   # kein Warten bis zum Timeout, obwohl die UID gleich bleibt

@@ -301,7 +301,8 @@ DATA_DIR=.devdata LOG_DIR=.devdata/logs SPOOLMAN_URL=http://127.0.0.1:7912 .venv
 ```
 
 Ohne Hardware testen: `tools/fake_filaman.py` simuliert die Waage (WebSocket-Protokoll wie Firmware 2.0.10, schreibt
-`nfc_id` und Gewicht per HTTP nach Spoolman). In SpoolDesk als Waagen-IP `127.0.0.1:8765` eintragen.
+`nfc_id` und Gewicht per HTTP nach Spoolman). In SpoolDesk als Waagen-IP `127.0.0.1:8765` eintragen. Mit `--drop-nfc`
+meldet der Fake „geschrieben“, schickt die `nfc_id` aber nicht – so lässt sich *Erneut versuchen* prüfen.
 
 ## Einstellungen
 
@@ -347,8 +348,15 @@ Persistente Daten: `data/` (SQLite: Einstellungen, Sessions, Verlauf, letzter Sp
   korrekt und auch gegen andere Clients/Versionen robust. Extra-Keys, die in Spoolman nicht als Feld registriert sind,
   werden nicht mitgeschickt (Spoolman würde sonst mit 400 ablehnen).
 - **Nach dem Tag-Schreiben:** SpoolDesk wartet auf FilaMans `nfc_id`-PATCH (über den Spoolman-WebSocket, sonst per
-  Polling) und stellt danach alle vorher vorhandenen Extra-Felder (u. a. `verpackt`, `refill`) wieder her. Hängt die
-  neue UID noch an einer anderen Spule (Tag ohne Archivieren wiederverwendet), wird sie dort geleert.
+  Polling; gezählt wird nur eine tatsächlich gesetzte NFC-ID) und stellt danach alle vorher vorhandenen Extra-Felder
+  (u. a. `verpackt`, `refill`, `leerspule`) wieder her. Anschließend wird **mit Spoolman abgeglichen**: Erfolg gibt es
+  nur, wenn die NFC-ID wirklich in Spoolman steht und die Extra-Felder stimmen (Abweichungen werden einmal repariert).
+  Sonst meldet der Dialog den Fehler mit *Erneut versuchen* / *Abbrechen* (die Spule bleibt dann „Tag fehlt“).
+  Hintergrund: FilaMan 2.0.10 meldet „geschrieben“ auch dann, wenn sein eigener Spoolman-PATCH nie abgeschickt wird
+  (seine API-Warteschlange wartet, bis die vorige Anfrage fertig ist, und prüft das Anlegen des Hintergrund-Tasks nicht).
+  Passiert das wiederholt, hilft ein Neustart der Waage. Hängt die neue UID noch an einer anderen Spule (Tag ohne
+  Archivieren wiederverwendet), wird sie dort geleert – bei einer aktiven Spule mit deutlicher Warnung im Dialog
+  („#25 hat jetzt keinen Tag mehr“).
 - **FilaMan-Eigenheit:** Die Firmware schickt bei *jedem* neuen WebSocket-Client `{"type":"writeNfcTag","success":1}`
   an alle (`sendWriteResult(client, 3)` in `website.cpp`). Ein `success:1` zählt deshalb nur, wenn im selben
   Schreibvorgang vorher `nfcData.info = "Tag erfolgreich geschrieben"` kam. Ein Auftrag gilt als angenommen, wenn
