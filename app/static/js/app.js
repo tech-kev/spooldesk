@@ -639,9 +639,10 @@ function importPage() {
       } catch (e) { toast(e.message, "error"); } finally { this.busy = false; }
     },
     decorate(p) {
-      const opts = p.options || [];
       const choiceKey = this.keyOf(p.choice);
-      return { ...p, include: true, choiceKey, dirty: false };
+      const refillUnclear = p.item.is_refill === null || p.item.is_refill === undefined;
+      p.item.is_refill = !!p.item.is_refill;
+      return { ...p, include: true, choiceKey, dirty: false, refillUnclear, refillChecked: false };
     },
     keyOf(o) { return o.kind === "existing" ? `e:${o.filament_id}` : o.kind === "spoolmandb" ? `x:${o.external_id}` : "new"; },
     chosen(p) {
@@ -672,14 +673,19 @@ function importPage() {
           weight: p.item.weight_g || null, quantity: parseInt(p.item.quantity) || 1,
           price: p.item.price === "" || p.item.price === null ? null : Number(p.item.price),
           article_number: p.item.article_number || null,
+          refill: !!p.item.is_refill,
         };
       });
       if (!positions.length) { toast("Keine Position ausgewählt", "warn"); return; }
       const newCount = positions.filter((p) => p.kind !== "existing").length;
+      const refills = positions.filter((p) => p.refill).reduce((n, p) => n + p.quantity, 0);
+      const unclear = this.selected.filter((p) => p.refillUnclear && !p.refillChecked).length;
       const ok = await Alpine.store("confirm").ask({
         title: `${this.totalSpools} Spulen anlegen?`,
         message: `Es werden ${this.totalSpools} Spulen im Zustand „Unbeschriftet“ angelegt` +
-          (newCount ? `, dazu ggf. ${newCount} neue Filament-Einträge.` : "."),
+          (newCount ? `, dazu ggf. ${newCount} neue Filament-Einträge.` : ".") +
+          `\nDavon ${refills} Refill, ${this.totalSpools - refills} mit Spule.` +
+          (unclear ? `\nAchtung: bei ${unclear} Position(en) war Refill/Spule nicht erkennbar – bitte prüfen.` : ""),
         confirmText: "Anlegen",
       });
       if (!ok) return;

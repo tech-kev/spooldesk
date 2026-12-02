@@ -8,6 +8,7 @@ from typing import Any
 
 VERPACKT_KEY = "verpackt"
 NFC_KEY = "nfc_id"
+REFILL_KEY = "refill"
 
 STATE_UNLABELED = "unbeschriftet"
 STATE_PACKED = "verpackt"

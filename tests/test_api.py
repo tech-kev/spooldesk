@@ -474,3 +474,31 @@ async def test_commit_backfills_article_number_but_never_overwrites(app_env):
     # Nächster Import findet das Filament jetzt direkt über die Nummer
     c = importer.match_item(_bambu("Jade-Weiß", article="10100"), list(fake.filaments.values()), [])["choice"]
     assert c["filament_id"] == f1["id"] and c["score"] > 1
+
+
+async def test_commit_sets_refill_and_creates_field(app_env):
+    http, fake, _ = app_env
+    await setup_login(http)
+    f = fake.add_filament("Brown", "PLA")
+    assert not any(x["key"] == "refill" for x in fake.fields)
+    positions = [
+        {"kind": "existing", "filament_id": f["id"], "quantity": 2, "refill": True},
+        {"kind": "existing", "filament_id": f["id"], "quantity": 1, "refill": False},
+    ]
+    r = await http.post("/api/import/commit", json={"confirm": True, "positions": positions})
+    assert r.status_code == 200, r.text
+    assert any(x["key"] == "refill" and x["field_type"] == "boolean" for x in fake.fields)
+    extras = [b["extra"] for m, p, b in fake.requests if m == "POST" and p == "/spool"]
+    assert [e.get("refill") for e in extras] == ["true", "true", "false"]
+    assert all(e["verpackt"] == "true" for e in extras)
+    # ohne Angabe wird nichts gesetzt
+    fake.requests.clear()
+    await http.post("/api/import/commit", json={"confirm": True,
+                                                "positions": [{"kind": "existing", "filament_id": f["id"], "quantity": 1}]})
+    extras = [b["extra"] for m, p, b in fake.requests if m == "POST" and p == "/spool"]
+    assert "refill" not in extras[0]
+
+
+def test_prompt_and_schema_cover_refill():
+    assert "Nachfüllung" in importer.SYSTEM_PROMPT and "mit Spule" in importer.SYSTEM_PROMPT
+    assert "is_refill" in importer.ITEM_SCHEMA["required"]

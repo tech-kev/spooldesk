@@ -40,7 +40,9 @@ Regeln:
   zugeordnet ist), brutto, sonst null.
 - price: leer lassen (null) – wird aus unit_price/line_total berechnet.
 - article_number: Artikelnummer/SKU falls vorhanden, sonst null.
-- is_refill: true, wenn "Refill"/ohne Spule.
+- is_refill: true bei Refill/Nachfüllpack ohne Spule ("Refill", "Nachfüllung", "ohne Spule", "without spool");
+  false bei Filament MIT Spule ("Filament mit Spule", "with spool", "Spool"); null, wenn es nicht erkennbar ist.
+  Gilt pro Position – eine Rechnung kann beides enthalten.
 - Farbwerte (Hex) NIEMALS schätzen oder ausgeben.
 - order_discount: Summe aller Rabatte/Gutscheine der Bestellung, die KEINER einzelnen Position zugeordnet sind,
   als positiver Betrag (brutto); sonst null. Versandkosten zählen nicht dazu.
@@ -497,6 +499,7 @@ class CommitPosition(BaseModel):
     quantity: int = Field(ge=1, le=200)
     price: float | None = Field(default=None, ge=0)
     article_number: str | None = None
+    refill: bool | None = None  # None = nicht setzen
 
 
 async def _ensure_vendor(client: SpoolmanClient, name: str, external_id: str | None,
@@ -542,6 +545,8 @@ async def _backfill_article_number(client: SpoolmanClient, filament: dict, artic
 async def commit(positions: list[CommitPosition], client: SpoolmanClient) -> list[dict]:
     """Legt fehlende Hersteller/Filamente an (ohne Duplikate) und erzeugt je Stück eine Spule."""
     await client.ensure_verpackt_field()
+    if any(p.refill is not None for p in positions):
+        await client.ensure_bool_field(logic.REFILL_KEY, "Refill")
     filaments = await client.list_filaments()
     vendors = await client.list_vendors()
     externals: dict[str, dict] = {}
@@ -605,8 +610,10 @@ async def commit(positions: list[CommitPosition], client: SpoolmanClient) -> lis
         await _backfill_article_number(client, filament, pos.article_number)
 
         for _ in range(pos.quantity):
-            spool_data: dict[str, Any] = {"filament_id": filament["id"],
-                                          "extra": {logic.VERPACKT_KEY: logic.encode_extra(True)}}
+            extra = {logic.VERPACKT_KEY: logic.encode_extra(True)}
+            if pos.refill is not None:
+                extra[logic.REFILL_KEY] = logic.encode_extra(pos.refill)
+            spool_data: dict[str, Any] = {"filament_id": filament["id"], "extra": extra}
             if pos.price is not None:
                 spool_data["price"] = round(pos.price, 2)
             created_spools.append(await client.create_spool(spool_data))

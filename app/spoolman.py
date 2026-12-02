@@ -91,13 +91,16 @@ class SpoolmanClient:
 
     async def ensure_verpackt_field(self) -> bool:
         """Legt das Spool-Extra-Feld ``verpackt`` (boolean) an, falls es fehlt. True = neu angelegt."""
+        return await self.ensure_bool_field(logic.VERPACKT_KEY, "Verpackt")
+
+    async def ensure_bool_field(self, key: str, name: str) -> bool:
+        """Legt ein boolesches Spool-Extra-Feld an, falls es fehlt. True = neu angelegt."""
         fields = await self.fields("spool", fresh=True)
-        if any(f.get("key") == logic.VERPACKT_KEY for f in fields):
+        if any(f.get("key") == key for f in fields):
             return False
-        await self.request("POST", f"/field/spool/{logic.VERPACKT_KEY}",
-                           json={"name": "Verpackt", "field_type": "boolean", "order": 0})
+        await self.request("POST", f"/field/spool/{key}", json={"name": name, "field_type": "boolean", "order": 0})
         self._fields_cache.pop("spool", None)
-        log.info("Extra-Feld 'verpackt' in Spoolman angelegt")
+        log.info("Extra-Feld '%s' in Spoolman angelegt", key)
         return True
 
     # --- Spulen ----------------------------------------------------------------

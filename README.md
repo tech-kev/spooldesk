@@ -29,7 +29,9 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
   *alte Spule archivieren und Nummer übernehmen* an – nur nach Bestätigung.
 - **Import (KI):** Fotos (Etikett/Karton), Screenshots (auch per **Strg+V** einfügbar), PDF-Rechnungen oder Freitext → OpenRouter → bearbeitbare
   Vorschlagsliste (Hersteller, Material, Produktlinie, Farbname, Menge, Gewicht, Preis, Artikelnummer). Zuordnung je
-  Position: 1. vorhandenes Filament in Spoolman, 2. SpoolmanDB, 3. neu anlegen. Erst nach Bestätigung werden Spulen
+  Position: 1. vorhandenes Filament in Spoolman, 2. SpoolmanDB, 3. neu anlegen. Je Position gibt es einen Schalter
+  **Refill / mit Spule** (von der KI vorbelegt, „Nachfüllung“/„ohne Spule“ = Refill; nicht erkennbar → gelb markiert),
+  gespeichert im Spool-Extra-Feld `refill` (wird bei Bedarf angelegt). Erst nach Bestätigung werden Spulen
   angelegt (Menge *n* → *n* Spulen, Zustand *Unbeschriftet*), danach *Fertig* oder *Jetzt beschriften*.
 - **Verlauf:** jede Änderung an Spulen (Restgewicht, Nummer, verpackt, archiviert, NFC-ID) mit Vorher → Nachher und
   heuristischer Quelle, dazu Waagen-Ereignisse (Tag gelesen, Tag geschrieben ok/fehlgeschlagen, Verbindung weg/da) und
