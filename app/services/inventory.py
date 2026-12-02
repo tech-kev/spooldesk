@@ -106,19 +106,21 @@ class InventoryService:
             return {}
         rows = await self.db.fetchall("SELECT state, COUNT(*) AS n FROM inventory_item WHERE inventory_id = ? "
                                       "GROUP BY state", (self.active["id"],))
-        counts = {inv.STATE_OPEN: 0, inv.STATE_WEIGHED: 0, inv.STATE_CONFIRMED: 0}
+        counts = {inv.STATE_OPEN: 0, inv.STATE_WEIGHED: 0, inv.STATE_CONFIRMED: 0, inv.STATE_ARCHIVED: 0}
         counts.update({r["state"]: r["n"] for r in rows})
         problems = await self.db.fetchone("SELECT COUNT(*) AS n FROM inventory_event WHERE inventory_id = ?",
                                           (self.active["id"],))
         counts["problems"] = problems["n"] if problems else 0
-        counts["total"] = counts[inv.STATE_OPEN] + counts[inv.STATE_WEIGHED] + counts[inv.STATE_CONFIRMED]
+        counts["total"] = sum(counts[s] for s in (inv.STATE_OPEN, inv.STATE_WEIGHED, inv.STATE_CONFIRMED,
+                                                  inv.STATE_ARCHIVED))
         return counts
 
     async def recent(self, limit: int = 3) -> list[dict]:
         if not self.active:
             return []
-        rows = await self.db.fetchall("SELECT * FROM inventory_item WHERE inventory_id = ? AND state != 'open' "
-                                      "ORDER BY updated DESC LIMIT ?", (self.active["id"], limit))
+        rows = await self.db.fetchall("SELECT * FROM inventory_item WHERE inventory_id = ? "
+                                      "AND state IN ('weighed', 'confirmed') ORDER BY updated DESC LIMIT ?",
+                                      (self.active["id"], limit))
         return [item_view(_parse_item(r)) for r in rows]
 
     def params(self) -> dict:
@@ -174,7 +176,7 @@ class InventoryService:
         if not self.active or self._applying or etype != "updated" or after is None:
             return
         item = await self.item(spool_id)
-        if item is None:
+        if item is None or item["state"] == inv.STATE_ARCHIVED:
             return
         if source == logic.SOURCE_SCALE and inv.is_measurement(before, after):
             self._pending.pop(spool_id, None)
@@ -229,6 +231,10 @@ class InventoryService:
                     "INSERT OR IGNORE INTO inventory_item(inventory_id, spool_id, before, state) VALUES(?, ?, ?, 'open')",
                     (self.active["id"], spool_id, json.dumps(inv.snapshot_before(spool))))
                 item = await self.item(spool_id)
+            if item["state"] == inv.STATE_ARCHIVED:
+                await self._problem(inv.EVENT_ARCHIVED_SPOOL, str(spool_id), item["before"].get("label"),
+                                    number=item["before"].get("location"))
+                return
             pending = self._pending.pop(spool_id, None)
             if pending is not None and self._clock() - pending[0] <= logic.LATE_READ_WINDOW_S:
                 # Gewicht kam schon vor der Tag-Meldung → direkt grün
@@ -290,8 +296,29 @@ class InventoryService:
             raise InventoryError("Spule gehört nicht zu dieser Inventur.")
         if item["state"] == inv.STATE_WEIGHED:
             raise InventoryError("Spule ist bereits gewogen.")
+        if item["state"] == inv.STATE_ARCHIVED:
+            raise InventoryError("Spule ist bereits archiviert.")
         await self.db.execute("UPDATE inventory_item SET state = 'confirmed', method = 'manual', updated = ? "
                               "WHERE inventory_id = ? AND spool_id = ?", (time.time(), self.active["id"], spool_id))
+        await self.publish()
+        return item_view(await self.item(spool_id))
+
+    async def archive_now(self, spool_id: int) -> dict:
+        """Spule sofort in Spoolman archivieren (bestehende Logik: nfc_id wird geleert)."""
+        item = await self.item(spool_id)
+        if item is None:
+            raise InventoryError("Spule gehört nicht zu dieser Inventur.")
+        if item["state"] == inv.STATE_ARCHIVED:
+            raise InventoryError("Spule ist bereits archiviert.")
+        if item["state"] == inv.STATE_WEIGHED:
+            raise InventoryError("Spule ist gewogen – erst „Rückgängig“, dann archivieren.")
+        await self.spoolman.archive_spool(spool_id)
+        await self.db.execute("UPDATE inventory_item SET state = 'archived', method = 'manual', updated = ? "
+                              "WHERE inventory_id = ? AND spool_id = ?", (time.time(), self.active["id"], spool_id))
+        self._pending.pop(spool_id, None)
+        before = item["before"]
+        await self._history("archived", "Inventur: während des Erfassens archiviert", spool_id=spool_id,
+                            number=before.get("location") or None, label=before.get("label"))
         await self.publish()
         return item_view(await self.item(spool_id))
 
@@ -299,6 +326,8 @@ class InventoryService:
         item = await self.item(spool_id)
         if item is None:
             raise InventoryError("Spule gehört nicht zu dieser Inventur.")
+        if item["state"] == inv.STATE_ARCHIVED:
+            raise InventoryError("Archivierte Spulen bitte in Spoolman wiederherstellen.")
         await self.db.execute(
             "UPDATE inventory_item SET state = 'open', measured_remaining = NULL, measured_at = NULL, method = NULL, "
             "choice = NULL, initial_was_reset = 0, changed_elsewhere = 0, updated = NULL "

@@ -144,7 +144,7 @@ function inventoryPage() {
     // ---------------------------------------------------------------- Erfassen
     get progress() {
       const c = this.counts; const total = c.total || 0;
-      return total ? Math.round(((c.weighed || 0) + (c.confirmed || 0)) / total * 100) : 0;
+      return total ? Math.round(((c.weighed || 0) + (c.confirmed || 0) + (c.archived || 0)) / total * 100) : 0;
     },
     get cardStyle() { return INV_CARD[this.card.phase] || INV_CARD.idle; },
     get openItems() {
@@ -186,7 +186,25 @@ function inventoryPage() {
         await this.reloadItems();
       } catch (e) { toast(e.message, "error"); }
     },
-    stateLabel(s) { return { open: "offen", weighed: "gewogen", confirmed: "bestätigt" }[s] || s; },
+    stateLabel(s) { return { open: "offen", weighed: "gewogen", confirmed: "bestätigt", archived: "archiviert" }[s] || s; },
+    async archiveItem(item) {
+      const name = item.number ? "#" + item.number : spoolTitle(item);
+      const ok = await Alpine.store("confirm").ask({
+        title: `${name} archivieren?`,
+        message: `${spoolTitle(item)} (${item.vendor || "ohne Hersteller"}, ${fmtWeight(item.before_remaining)}) wird sofort in Spoolman archiviert. ` +
+          "Die Nummer wird frei und die NFC-ID geleert.\nDas passiert jetzt – nicht erst beim Übernehmen.",
+        confirmText: "Archivieren", danger: true,
+      });
+      if (!ok || this.confirming) return;
+      this.confirming = item.spool_id;
+      try {
+        await api("POST", `/api/inventory/items/${item.spool_id}/archive-now`, { confirm: true });
+        toast(`${name} archiviert`, "success");
+        const local = this.items.find((i) => i.spool_id === item.spool_id);
+        if (local) local.state = "archived";
+        await this.reloadItems();
+      } catch (e) { toast(e.message, "error"); } finally { this.confirming = null; }
+    },
 
     // ---------------------------------------------------------------- Auswerten
     async loadEvaluation() {

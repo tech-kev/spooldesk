@@ -63,7 +63,7 @@
           <div class="h-full rounded-full bg-emerald-500 transition-all" :style="'width:' + progress + '%'"></div>
         </div>
         <div class="mt-2 flex items-center justify-between text-xs text-muted">
-          <span x-text="progress + ' % erfasst'"></span>
+          <span x-text="progress + ' % erfasst' + (counts.archived ? ' · ' + counts.archived + ' archiviert' : '')"></span>
           <button type="button" class="inline-flex items-center gap-1.5" @click="toggleFeedback()">
             <span class="dot" :class="feedback ? 'bg-emerald-500' : 'bg-zinc-500'"></span>
             <span x-text="feedback ? 'Ton & Vibration an' : 'Ton & Vibration aus'"></span>
@@ -191,12 +191,17 @@
                   <span class="badge state-verpackt shrink-0" x-show="r.verpackt">verpackt</span>
                 </p>
                 <p class="truncate text-xs text-muted">
-                  <span x-text="r.vendor || 'ohne Hersteller'"></span> ·
-                  <span class="tabular-nums" x-text="fmtWeight(r.before_remaining)"></span>
+                  <span class="font-semibold tabular-nums text-fg" x-text="fmtWeight(r.before_remaining)"></span> ·
+                  <span x-text="r.vendor || 'ohne Hersteller'"></span>
                   <template x-if="r.location && !r.number"><span x-text="' · Ort „' + r.location + '“'"></span></template>
                   <span x-text="' · ID ' + r.spool_id"></span>
                 </p>
               </div>
+              <button type="button" class="btn btn-secondary h-12 min-w-12 shrink-0 px-3 text-rose-500"
+                      :disabled="confirming === r.spool_id" @click="archiveItem(r)"
+                      :aria-label="'Spule ' + (r.number || r.spool_id) + ' archivieren'" title="Sofort in Spoolman archivieren">
+                {{ icon("archive", "size-5") }}<span class="hidden lg:inline">Archivieren</span>
+              </button>
               <button type="button" class="btn btn-secondary h-12 min-w-12 shrink-0 px-3 text-emerald-600 dark:text-emerald-400"
                       :disabled="confirming === r.spool_id" @click="confirmItem(r)"
                       :aria-label="'Spule ' + (r.number || r.spool_id) + ' bestätigen'" title="Als vorhanden bestätigen (ohne Gewicht)">
@@ -303,6 +308,17 @@
         </div>
       </section>
 
+      <section class="card p-4" x-show="ev.archived_now && ev.archived_now.length">
+        <h2 class="font-bold">Während der Inventur archiviert (<span x-text="ev.archived_now ? ev.archived_now.length : 0"></span>) <span class="text-sm font-normal text-muted">– schon erledigt</span></h2>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          <template x-for="a in (ev.archived_now || [])" :key="a.spool_id">
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-card2 px-2.5 py-1 text-xs">
+              <span class="swatch size-3.5 rounded-full" :style="swatch(a)"></span><span x-text="(a.number ? '#' + a.number + ' ' : '') + spoolTitle(a)"></span>
+            </span>
+          </template>
+        </div>
+      </section>
+
       <section class="card p-4" x-show="ev.confirmed.length">
         <h2 class="font-bold">Nur bestätigt (<span x-text="ev.confirmed.length"></span>) <span class="text-sm font-normal text-muted">– bleiben unverändert</span></h2>
         <div class="mt-2 flex flex-wrap gap-1.5">
@@ -382,7 +398,8 @@
   <div x-show="abortOpen" class="sheet-backdrop" x-transition.opacity @click="abortOpen = false"></div>
   <div x-show="abortOpen" class="sheet" x-transition>
     <h2 class="text-lg font-bold">Inventur abbrechen?</h2>
-    <p class="mt-1 text-sm text-muted">Hinweis: FilaMan hat die Messwerte (inkl. Beutel) beim Wiegen bereits in Spoolman geschrieben.</p>
+    <p class="mt-1 text-sm text-muted">Hinweis: FilaMan hat die Messwerte (inkl. Beutel) beim Wiegen bereits in Spoolman geschrieben.
+      Während der Inventur archivierte Spulen bleiben archiviert.</p>
     <div class="mt-4 grid gap-2">
       <label class="flex cursor-pointer items-start gap-3 rounded-xl border p-3" :class="abortReset ? 'border-accent bg-accent/10' : 'border-line bg-card2'">
         <input type="radio" class="mt-1 size-5 accent-violet-600" :checked="abortReset" @change="abortReset = true">

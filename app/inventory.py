@@ -30,6 +30,7 @@ CHOICE_LABELS = {
 STATE_OPEN = "open"
 STATE_WEIGHED = "weighed"
 STATE_CONFIRMED = "confirmed"
+STATE_ARCHIVED = "archived"  # während des Erfassens per Button archiviert (sofort in Spoolman)
 
 EVENT_EMPTY_TAG = "empty_tag"
 EVENT_UNKNOWN_TAG = "unknown_tag"
@@ -216,7 +217,7 @@ def evaluate(items: list[dict], events: list[dict], bag: float, threshold: float
     current = current or {}
     bag = float(bag or 0.0)
     threshold = float(threshold if threshold is not None else DEFAULT_THRESHOLD)
-    rows, confirmed, missing = [], [], []
+    rows, confirmed, missing, archived_now = [], [], [], []
     counts = {c: 0 for c in CHOICES}
     sum_before = sum_after = 0.0
     archive_count = 0
@@ -249,6 +250,8 @@ def evaluate(items: list[dict], events: list[dict], bag: float, threshold: float
         elif item["state"] == STATE_CONFIRMED:
             confirmed.append(base)
             sum_after += prev
+        elif item["state"] == STATE_ARCHIVED:
+            archived_now.append(base)  # bereits archiviert → nachher 0 g, beim Übernehmen nicht mehr angefasst
         else:
             archive = bool(item.get("archive", True))
             missing.append({**base, "archive": archive, "apply_status": item.get("apply_status"),
@@ -262,6 +265,7 @@ def evaluate(items: list[dict], events: list[dict], bag: float, threshold: float
     archived_found = [e for e in events if e["kind"] == EVENT_ARCHIVED_SPOOL]
     return {
         "bag_weight": bag, "threshold": threshold, "rows": rows, "confirmed": confirmed, "missing": missing,
+        "archived_now": archived_now,
         "unknown_tags": unknown, "archived_found": _dedupe_events(archived_found),
         "counts": counts, "archive_count": archive_count,
         "sum_before": round(sum_before, 1), "sum_after": round(sum_after, 1),
@@ -326,6 +330,10 @@ def build_report(inventory: dict, evaluation: dict) -> str:
     if ev["confirmed"]:
         lines += ["", "Nur bestätigt (ohne Gewicht):"]
         lines += [f"  #{r['number'] or '–'} {r['label']}" for r in ev["confirmed"]]
+    if ev.get("archived_now"):
+        lines += ["", "Während der Inventur archiviert:"]
+        lines += [f"  #{r['number'] or '–'} {r['label']} ({_fmt_g(r['before_remaining'])} vorher)"
+                  for r in ev["archived_now"]]
     if ev["missing"]:
         lines += ["", "Fehlend:"]
         for r in ev["missing"]:

@@ -378,3 +378,36 @@ async def test_old_foreign_change_is_not_taken_as_measurement(env, fake):
     await svc.on_tag({"state": "spool", "spool_id": a["id"]})
     assert (await svc.item(a["id"]))["state"] == "open"
     assert svc.card["phase"] == "reading"
+
+
+async def test_archive_now_during_capture(env, fake):
+    a, b, c, d, old = seed(fake)
+    await env.watcher.resync()
+    svc = await make_service(env)
+    await svc.start()
+    view = await svc.archive_now(c["id"])
+    assert view["state"] == "archived"
+    assert fake.spools[c["id"]]["archived"] is True and logic.nfc_id(fake.spools[c["id"]]) == ""
+    counts = await svc.counts()
+    assert counts["archived"] == 1 and counts["open"] == 3 and counts["total"] == 4
+    with pytest.raises(InventoryError):
+        await svc.archive_now(c["id"])
+    with pytest.raises(InventoryError):
+        await svc.confirm(c["id"])
+    assert c["id"] not in [r["spool_id"] for r in await svc.recent()]
+    # Tag der archivierten Spule → Problem, keine Messung
+    await svc.on_tag({"state": "spool", "spool_id": c["id"]})
+    assert svc.card["phase"] == "error"
+    await measure(env, a["id"], 790.0)
+    with pytest.raises(InventoryError):
+        await svc.archive_now(a["id"])  # gewogen → erst Rückgängig
+    ev = await svc.evaluation()
+    assert [x["spool_id"] for x in ev["archived_now"]] == [c["id"]]
+    assert c["id"] not in [m["spool_id"] for m in ev["missing"]]
+    fake.requests.clear()
+    await svc.set_archive(b["id"], False)
+    await svc.set_archive(d["id"], False)
+    await svc.apply()
+    touched = {int(p.split("/")[2]) for m, p, _ in fake.requests if m == "PATCH"}
+    assert c["id"] not in touched
+    assert "Während der Inventur archiviert" in (await svc.last_report())["report"]

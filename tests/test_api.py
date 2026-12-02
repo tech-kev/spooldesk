@@ -357,3 +357,13 @@ async def test_inventory_api_flow(app_env):
     assert r.json()["params"]["bag_weight"] == 12.0
     assert (await http.post("/api/inventory/abort", json={"reset": True})).status_code == 400
     assert (await http.post("/api/inventory/abort", json={"confirm": True, "reset": False})).json()["ok"]
+
+
+async def test_inventory_archive_now_requires_confirm(app_env):
+    http, fake, _ = app_env
+    await setup_login(http)
+    s = fake.add_spool(location="5", remaining=0.0)
+    await http.post("/api/inventory/start")
+    assert (await http.post(f"/api/inventory/items/{s['id']}/archive-now", json={})).status_code == 400
+    r = await http.post(f"/api/inventory/items/{s['id']}/archive-now", json={"confirm": True})
+    assert r.json()["item"]["state"] == "archived" and fake.spools[s["id"]]["archived"] is True

@@ -94,7 +94,10 @@ Statuskarte zeigt, was passiert:
 | rot | leerer/unbekannter Tag oder Tag einer archivierten/nicht existierenden Spule (anderer Ton, wird gesammelt) |
 | blau | Spule schon erfasst – eine neue Messung überschreibt die alte |
 
-Spulen ohne Messung lassen sich manuell bestätigen (Ziffernfeld „Nummer eintippen“ oder „Ohne Nummer“). Die letzten drei
+Spulen ohne Messung lassen sich manuell bestätigen (Ziffernfeld „Nummer eintippen“, „Ohne Nummer“ oder direkt in der
+Liste „Offen“, die Restgewicht, Hersteller und Spoolman-ID zeigt). Leere bzw. nicht mehr vorhandene Spulen lassen sich
+dort auch sofort archivieren (mit Bestätigung, wie überall: NFC-ID wird geleert) – sie fallen dann aus „Offen“ und
+werden beim Übernehmen nicht mehr angefasst. Die letzten drei
 Erfassungen haben „Rückgängig“. Ton/Vibration sind abschaltbar; der Bildschirm wird per Wake Lock wach gehalten (nur
 unter HTTPS möglich – sonst gibt es einen einmaligen Hinweis, die Bildschirmsperre am Handy hochzusetzen).
 
