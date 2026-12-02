@@ -799,9 +799,11 @@ function spoolsPage() {
     filters: [
       { key: "aktiv", label: "Alle aktiven" }, { key: "unbeschriftet", label: "Unbeschriftet" },
       { key: "verpackt", label: "Verpackt" }, { key: "im_einsatz", label: "Im Einsatz" },
-      { key: "leerspule", label: "Leerspulen" }, { key: "leer", label: "Leer" },
+      { key: "leerspule", label: "Leerspulen" },
     ],
     init() {
+      // Archivierte (leere) Spulen werden nicht angezeigt – alte Links mit ?state=leer landen bei "Alle aktiven"
+      if (!this.filters.some((f) => f.key === this.state)) this.state = "aktiv";
       this.load();
       this.flt.load();
       let t = null;
