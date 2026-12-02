@@ -81,7 +81,7 @@
         </div>
         <label class="label mt-5" for="numberInput">Nummer (Vorschlag: <span x-text="$store.numberDlg.suggested"></span>)</label>
         <input id="numberInput" type="number" inputmode="numeric" min="1" class="input text-center text-3xl font-bold tabular-nums h-16"
-               x-model.number="$store.numberDlg.number" @keydown.enter="$store.numberDlg.save()">
+               x-model.number="$store.numberDlg.number" @input="$store.numberDlg.numberChanged()" @keydown.enter="$store.numberDlg.save()">
         <template x-if="$store.numberDlg.suggestion">
           <div>
             <p class="mt-2 rounded-xl bg-sky-500/10 px-3 py-2 text-sm text-sky-700 dark:text-sky-300" x-show="$store.numberDlg.suggestion.empty_reel">

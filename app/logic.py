@@ -337,7 +337,7 @@ def label_of(spool: dict) -> str:
 # History-Diff
 # ---------------------------------------------------------------------------
 
-TRACKED_FIELDS = ("remaining_weight", "location", "verpackt", "archived", "nfc_id")
+TRACKED_FIELDS = ("remaining_weight", "location", "verpackt", "archived", "nfc_id", "leerspule")
 # Felder, deren Änderung als "sonstige Änderung" vermerkt wird (abgeleitete Werte wie used_length nicht)
 OTHER_FIELDS = ("comment", "price", "lot_nr", "initial_weight", "spool_weight", "filament")
 
@@ -352,6 +352,7 @@ def _tracked_values(spool: dict | None) -> dict[str, Any]:
         "verpackt": is_packed(spool),
         "archived": bool(spool.get("archived")),
         "nfc_id": nfc_id(spool),
+        "leerspule": has_empty_reel_flag(spool),
     }
 
 

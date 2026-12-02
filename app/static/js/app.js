@@ -443,6 +443,7 @@ document.addEventListener("alpine:init", () => {
       this.open = false;
       if (this._resolve) { const r = this._resolve; this._resolve = null; r(result); }
     },
+    numberChanged() { this.conflict = null; this.reelConflict = null; },
     async save(archiveConflict = false, dissolveReel = false) {
       if (!(this.number > 0)) return;
       if (archiveConflict) {
@@ -681,6 +682,7 @@ function labelPage() {
     ids, queue: [], current: null, number: null, suggested: null, suggestion: null, packed: true, conflict: null,
     reelConflict: null, reels: [], busy: false, loading: true, done: [], parked: [], saved: false,
     async init() {
+      this.$watch("number", () => { this.conflict = null; this.reelConflict = null; });
       await this.loadQueue();
       if (this.ids.length && this.queue.length) this.select(this.queue[0]);
       window.addEventListener("spool-updated", (ev) => {
@@ -979,10 +981,10 @@ function historyPage() {
 
 function settingsPage() {
   return {
-    s: null, form: { spoolman_url: "", scale_ip: "", openrouter_model: "", telegram_chat_id: "" },
+    s: null, form: { spoolman_url: "", scale_ip: "", openrouter_model: "", telegram_chat_id: "", empty_threshold_g: 10 },
     secretEdit: { openrouter_api_key: false, telegram_bot_token: false },
     secretVal: { openrouter_api_key: "", telegram_bot_token: "" },
-    tests: { spoolman: null, scale: null }, testing: { spoolman: false, scale: false },
+    tests: { spoolman: null, scale: null, telegram: null }, testing: { spoolman: false, scale: false, telegram: false },
     pw: { current: "", new: "", new2: "" }, legacy: [], saving: false,
     async init() {
       await this.load();
@@ -991,7 +993,8 @@ function settingsPage() {
     async load() {
       try {
         this.s = await api("GET", "/api/settings");
-        this.form = { spoolman_url: this.s.spoolman_url, scale_ip: this.s.scale_ip, openrouter_model: this.s.openrouter_model, telegram_chat_id: this.s.telegram_chat_id };
+        this.form = { spoolman_url: this.s.spoolman_url, scale_ip: this.s.scale_ip, openrouter_model: this.s.openrouter_model,
+          telegram_chat_id: this.s.telegram_chat_id, empty_threshold_g: this.s.empty_threshold_g };
       } catch (e) { toast(e.message, "error"); }
     },
     async loadLegacy() {
@@ -1013,6 +1016,48 @@ function settingsPage() {
         const value = kind === "spoolman" ? this.form.spoolman_url : this.form.scale_ip;
         this.tests[kind] = await api("POST", `/api/${kind}/test`, { value });
       } catch (e) { this.tests[kind] = { ok: false, error: e.message }; } finally { this.testing[kind] = false; }
+    },
+    async toggleTelegram() {
+      try {
+        this.s = await api("PUT", "/api/settings", { telegram_enabled: !this.s.telegram_enabled });
+        toast(this.s.telegram_enabled ? "Telegram-Leer-Erkennung aktiv" : "Telegram-Leer-Erkennung aus", "success");
+      } catch (e) { toast(e.message, "error"); }
+    },
+    async saveThreshold() {
+      const v = Number(this.form.empty_threshold_g);
+      if (!(v >= 0)) { toast("Schwelle muss eine Zahl ≥ 0 sein", "warn"); return; }
+      try {
+        this.s = await api("PUT", "/api/settings", { empty_threshold_g: v });
+        this.form.empty_threshold_g = this.s.empty_threshold_g;
+        toast(`Schwelle ${this.s.empty_threshold_g} g gespeichert`, "success");
+      } catch (e) { toast(e.message, "error"); }
+    },
+    async testTelegram() {
+      this.testing.telegram = true; this.tests.telegram = null;
+      try {
+        const r = await api("POST", "/api/telegram/test");
+        this.tests.telegram = r; Alpine.store("status").telegram = r.status;
+      } catch (e) { this.tests.telegram = { ok: false, error: e.message }; } finally { this.testing.telegram = false; }
+    },
+    tgStatusText() {
+      const t = Alpine.store("status").telegram || {};
+      if (!t.enabled) return "Aus";
+      if (!t.has_token) return "Kein Bot-Token gespeichert";
+      if (t.state === "online") return `Verbunden (@${t.bot || "?"})` + (t.has_chat_id ? "" : " – Chat-ID fehlt, es werden keine Fragen gesendet");
+      if (t.state === "error") return `Fehler: ${t.error}`;
+      if (t.state === "connecting") return "Verbinde …";
+      return t.error || "Aus";
+    },
+    tgDot() {
+      const t = Alpine.store("status").telegram || {};
+      if (!t.enabled) return "bg-zinc-500";
+      return t.state === "online" && t.has_chat_id ? "bg-emerald-500" : (t.state === "error" ? "bg-rose-500" : "bg-amber-500");
+    },
+    tgBox() {
+      const t = Alpine.store("status").telegram || {};
+      if (t.state === "error") return "bg-rose-500/10 text-rose-700 dark:text-rose-300";
+      if (t.enabled && t.state === "online") return t.has_chat_id ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-amber-500/10 text-amber-700 dark:text-amber-300";
+      return "bg-card2 text-muted";
     },
     async saveSecret(key) {
       const value = this.secretVal[key].trim();

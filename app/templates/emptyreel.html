@@ -13,10 +13,7 @@
 
   {# 1. Spulentyp #}
   <section class="card p-4">
-    <div class="flex items-center justify-between">
-      <h2 class="font-bold">1. Spulentyp</h2>
-      <button type="button" class="btn btn-ghost btn-sm" x-show="step !== 'type'" @click="step = 'type'">Ändern</button>
-    </div>
+    <h2 class="font-bold">1. Spulentyp</h2>
     <div class="mt-3 grid grid-cols-2 gap-2">
       <template x-for="t in [{ k: 'standard', l: 'Standard', h: 'PLA, PETG, TPU …' }, { k: 'abs_asa', l: 'ABS/ASA', h: 'nur für ABS/ASA-Refills' }]" :key="t.k">
         <button type="button" class="flex min-h-20 flex-col items-start justify-center rounded-2xl border-2 p-4 text-left transition"
@@ -69,7 +66,7 @@
       <p class="text-muted"><span x-text="last.spulentyp_label"></span> · <span x-text="last.tag ? 'Tag geschrieben' : 'ohne Tag'"></span></p>
       <p class="mt-2 text-xs text-muted" x-show="!last.tag">Den Tag kannst du später unter Spulen → Leerspulen → Tag schreiben nachholen.</p>
       <div class="mt-5 grid gap-2">
-        <button type="button" class="btn btn-primary h-14 text-base" @click="again()">{{ icon("plus") }}Noch eine Leerspule (<span x-text="last.spulentyp_label"></span>)</button>
+        <button type="button" class="btn btn-primary h-14 text-base" @click="again()">{{ icon("plus") }}<span>Noch eine Leerspule (<span x-text="last.spulentyp_label"></span>)</span></button>
         <a href="/spulen?state=leerspule" class="btn btn-secondary">Fertig</a>
       </div>
     </section>
