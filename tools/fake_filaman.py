@@ -49,7 +49,8 @@ async def write(args, payload):
     uid = ":".join(format(random.randint(0, 255), "x") for _ in range(7))
     await broadcast({"type": "nfcData", "payload": {"info": "Tag erfolgreich geschrieben"}})
     async with httpx.AsyncClient(timeout=10) as http:
-        await http.patch(f"{args.spoolman}/api/v1/spool/{payload['sm_id']}", json={"extra": {"nfc_id": json.dumps(uid)}})
+        if not args.drop_nfc:
+            await http.patch(f"{args.spoolman}/api/v1/spool/{payload['sm_id']}", json={"extra": {"nfc_id": json.dumps(uid)}})
         if state["weight"] > 20:
             await http.put(f"{args.spoolman}/api/v1/spool/{payload['sm_id']}/measure", json={"weight": state["weight"]})
     await asyncio.sleep(1.0)  # "Tag entfernen"
@@ -119,6 +120,8 @@ def main():
     parser.add_argument("--tag-delay", type=float, default=2.0)
     parser.add_argument("--measure-delay", type=float, default=0.5)
     parser.add_argument("--nfc-delay", type=float, default=3.0)
+    parser.add_argument("--drop-nfc", action="store_true",
+                        help="meldet 'geschrieben', schickt die nfc_id aber nicht an Spoolman (hängende FilaMan-API)")
     args = parser.parse_args()
 
     async def handler(ws):

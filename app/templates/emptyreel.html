@@ -64,9 +64,10 @@
       <span class="mx-auto grid size-14 place-items-center rounded-full bg-emerald-500/15 text-emerald-500">{{ icon("check", "size-8") }}</span>
       <p class="mt-3 text-2xl font-black">Leerspule #<span x-text="last.number"></span></p>
       <p class="text-muted"><span x-text="last.spulentyp_label"></span> · <span x-text="last.tag ? 'Tag geschrieben' : 'ohne Tag'"></span></p>
-      <p class="mt-2 text-xs text-muted" x-show="!last.tag">Den Tag kannst du später unter Spulen → Leerspulen → Tag schreiben nachholen.</p>
+      <p class="mt-2 text-xs text-muted" x-show="!last.tag">Der Tag fehlt noch – jetzt schreiben oder später unter Spulen → Leerspulen → Tag.</p>
       <div class="mt-5 grid gap-2">
-        <button type="button" class="btn btn-primary h-14 text-base" @click="again()">{{ icon("plus") }}<span>Noch eine Leerspule (<span x-text="last.spulentyp_label"></span>)</span></button>
+        <button type="button" class="btn btn-primary h-14 text-base" x-show="!last.tag" @click="writeLater()" :disabled="!scaleOnline">{{ icon("nfc") }}Tag jetzt schreiben</button>
+        <button type="button" class="btn h-14 text-base" :class="last.tag ? 'btn-primary' : 'btn-secondary'" @click="again()">{{ icon("plus") }}<span>Noch eine Leerspule</span></button>
         <a href="/spulen?state=leerspule" class="btn btn-secondary">Fertig</a>
       </div>
     </section>

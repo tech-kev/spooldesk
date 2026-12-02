@@ -477,30 +477,41 @@ document.addEventListener("alpine:init", () => {
   });
 
   Alpine.store("writer", {
-    open: false, spool: null, phase: "start", message: "", countdown: 0, deadline: null, _timer: null,
+    open: false, spool: null, phase: "start", message: "", countdown: 0, deadline: null, released: [], _timer: null,
+    _decide: null,
     headline() {
       return {
         start: "Sende an Waage …", waiting_tag: "Tag jetzt auflegen", written: "Tag geschrieben",
         syncing: "Spoolman wird aktualisiert", done: "Fertig", error: "Fehlgeschlagen",
       }[this.phase] || "";
     },
+    // Erfolg gibt es nur, wenn der Server die NFC-ID in Spoolman geprüft hat. Bei Fehlern bleibt der Dialog offen:
+    // "Erneut versuchen" schreibt nochmal, "Abbrechen" liefert null (Spule bleibt "Tag fehlt").
     async start(s, { packed } = {}) {
-      Object.assign(this, { open: true, spool: s, phase: "start", message: "Auftrag wird an FilaMan gesendet …", deadline: null });
-      this._tick();
-      try {
-        const body = packed !== undefined ? { packed } : {};
-        const r = await api("POST", `/api/spools/${s.id}/write-tag`, body);
-        this.phase = "done";
-        this.message = `UID ${r.nfc_id || "?"} ist jetzt mit Spule ${r.spool.number ? "#" + r.spool.number : r.spool.id} verknüpft.`;
-        window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.spool }));
-        return r.spool;
-      } catch (e) {
-        this.phase = "error"; this.message = e.message;
-        return null;
-      } finally {
-        this._stop();
+      const body = packed !== undefined ? { packed } : {};
+      while (true) {
+        Object.assign(this, { open: true, spool: s, phase: "start", message: "Auftrag wird an FilaMan gesendet …",
+          deadline: null, released: [] });
+        this._tick();
+        try {
+          const r = await api("POST", `/api/spools/${s.id}/write-tag`, body);
+          if (!r.nfc_id) throw new Error("Spoolman hat keine NFC-ID gespeichert – bitte erneut versuchen.");
+          this.phase = "done";
+          this.message = `UID ${r.nfc_id} ist jetzt mit Spule ${r.spool.number ? "#" + r.spool.number : r.spool.id} verknüpft (in Spoolman geprüft).`;
+          this.released = r.released || [];
+          window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.spool }));
+          return r.spool;
+        } catch (e) {
+          this.phase = "error"; this.message = e.message;
+          this._stop();
+          const again = await new Promise((resolve) => { this._decide = resolve; });
+          if (!again) return null;
+        } finally {
+          this._stop();
+        }
       }
     },
+    retry() { if (this._decide) { const d = this._decide; this._decide = null; d(true); } },
     progress(p) {
       if (!this.open || !this.spool || p.spool_id !== this.spool.id) return;
       if (["done", "error"].includes(this.phase)) return;
@@ -514,7 +525,10 @@ document.addEventListener("alpine:init", () => {
       }, 200);
     },
     _stop() { if (this._timer) clearInterval(this._timer); this._timer = null; },
-    close() { this.open = false; this._stop(); },
+    close() {
+      this.open = false; this._stop();
+      if (this._decide) { const d = this._decide; this._decide = null; d(false); }
+    },
   });
 
   Alpine.store("detail", {
@@ -823,6 +837,13 @@ function emptyReelPage() {
         this.created.push(this.last);
         this.step = "done";
       } catch (e) { toast(e.message, "error"); } finally { this.busy = false; }
+    },
+    async writeLater() {
+      const res = await actions.writeTag(this.last);
+      if (res) {
+        this.last = { ...this.last, ...res, tag: true };
+        this.created = this.created.map((c) => (c.id === res.id ? { ...c, tag: true } : c));
+      }
     },
     async again() { this.step = "number"; this.error = ""; this.conflict = null; await this.refresh(); },
   };

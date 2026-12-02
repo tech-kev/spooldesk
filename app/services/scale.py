@@ -349,7 +349,8 @@ class ScaleService:
         await self._ws.send(json.dumps(data))
 
     async def write_tag(self, spool_id: int, extra_updates: dict | None = None) -> dict:
-        """Schreibt den Tag für eine Spule und stellt danach die Extra-Felder in Spoolman wieder her."""
+        """Schreibt den Tag für eine Spule, stellt danach die Extra-Felder in Spoolman wieder her und gleicht das
+        Ergebnis mit Spoolman ab. Erfolg wird nur gemeldet, wenn die NFC-ID wirklich in Spoolman steht."""
         if not self.online:
             raise ScaleError("Waage ist offline – bitte einschalten und verbinden")
         if self._write_lock.locked():
@@ -357,6 +358,7 @@ class ScaleService:
         async with self._write_lock:
             spool = await self.spoolman.get_spool(spool_id)
             before_extra = dict(spool.get("extra") or {})
+            old_nfc = logic.nfc_id(spool)
             payload = logic.filaman_payload(spool)
             job = WriteJob(spool_id=spool_id)
             job.result = asyncio.get_running_loop().create_future()
@@ -364,7 +366,12 @@ class ScaleService:
             self.tracker.begin_write(spool_id)
             waiter = None
             if self.watcher is not None and self.watcher.online:
-                waiter = self.watcher.expect_update(spool_id, lambda s: logic.NFC_KEY in (s.get("extra") or {}))
+                # Nur eine echte (neue) NFC-ID zählt – nicht irgendein Event wie das eigene Nummern-PATCH.
+                # Gleiche UID wie vorher (Tag neu beschrieben) zählt erst, nachdem FilaMan "geschrieben" gemeldet hat.
+                def got_nfc(s: dict) -> bool:
+                    nfc = logic.nfc_id(s)
+                    return bool(nfc) and (nfc != old_nfc or job.written.is_set())
+                waiter = self.watcher.expect_update(spool_id, got_nfc)
             number = spool.get("location") or None
             label = logic.label_of(spool)
             try:
@@ -375,14 +382,23 @@ class ScaleService:
                     await self._history("tag_write_failed", message, spool_id=spool_id, number=number, label=label)
                     self._set_phase(job, "error", message)
                     raise ScaleError(message)
-                self._set_phase(job, "syncing", "Spoolman wird aktualisiert …")
-                restored = await self._restore_extra(spool_id, before_extra, extra_updates or {}, waiter)
-                new_nfc = logic.nfc_id(restored)
-                await self._release_duplicate_nfc(spool_id, new_nfc)
-                await self._history("tag_write_ok", f"Tag geschrieben (UID {new_nfc or 'unbekannt'})",
+                self._set_phase(job, "syncing", "Spoolman wird geprüft …")
+                try:
+                    restored, uid = await self._restore_extra(spool_id, before_extra, extra_updates or {}, waiter,
+                                                              old_nfc)
+                    expected = await self._expected_extra(before_extra, extra_updates or {})
+                    verified = await self._verify(spool_id, expected, uid)
+                except ScaleError as exc:
+                    await self._history("tag_write_failed", str(exc), spool_id=spool_id, number=number, label=label)
+                    self._set_phase(job, "error", str(exc))
+                    raise
+                new_nfc = logic.nfc_id(verified)
+                released = await self._release_duplicate_nfc(spool_id, new_nfc)
+                await self._history("tag_write_ok", f"Tag geschrieben und in Spoolman geprüft (UID {new_nfc})",
                                     spool_id=spool_id, number=number, label=label)
                 self._set_phase(job, "done", "Tag erfolgreich geschrieben")
-                return {"ok": True, "nfc_id": new_nfc, "spool": logic.summarize(restored), "note": message}
+                return {"ok": True, "nfc_id": new_nfc, "spool": logic.summarize(verified), "note": message,
+                        "verified": True, "released": released}
             finally:
                 if waiter is not None and not waiter.done():
                     waiter.cancel()
@@ -409,9 +425,9 @@ class ScaleService:
             return True, "Tag geschrieben (Schlussmeldung der Waage fehlt – Tag liegt evtl. noch auf)"
 
     async def _restore_extra(self, spool_id: int, before_extra: dict, extra_updates: dict,
-                             waiter: asyncio.Future | None) -> dict:
-        """Wartet auf FilaMans nfc_id-PATCH und stellt dann alle vorherigen Extra-Felder wieder her."""
-        old_nfc = logic.decode_extra(before_extra.get(logic.NFC_KEY))
+                             waiter: asyncio.Future | None, old_nfc: str) -> tuple[dict, str]:
+        """Wartet auf FilaMans nfc_id-PATCH und stellt dann alle vorherigen Extra-Felder wieder her.
+        Liefert (Spule nach dem Wiederherstellen, gesehene neue UID oder "")."""
         current = None
         if waiter is not None:
             try:
@@ -419,7 +435,7 @@ class ScaleService:
             except asyncio.TimeoutError:
                 current = None
         if current is None:
-            # Fallback ohne Spoolman-WebSocket: kurz pollen, bis nfc_id da ist bzw. sich geändert hat
+            # Fallback ohne (bzw. nach verpasstem) WebSocket-Event: pollen, bis eine NFC-ID da ist
             loop = asyncio.get_running_loop()
             end = loop.time() + self.t.spoolman_sync
             while True:
@@ -432,25 +448,73 @@ class ScaleService:
                 await asyncio.sleep(0.5)
         else:
             current = await self.spoolman.get_spool(spool_id)
+        uid = logic.nfc_id(current)
         fallback = {k: v for k, v in before_extra.items() if k != logic.NFC_KEY}
         try:
-            return await self.spoolman.update_spool(spool_id, extra=extra_updates, fallback_extra=fallback,
-                                                    current=current)
+            restored = await self.spoolman.update_spool(spool_id, extra=extra_updates, fallback_extra=fallback,
+                                                        current=current)
         except SpoolmanError as exc:
-            raise ScaleError(f"Tag geschrieben, aber Spoolman-Update fehlgeschlagen: {exc}") from exc
+            raise ScaleError(f"Tag geschrieben, aber Spoolman-Update fehlgeschlagen: {exc}. Bitte erneut versuchen.") from exc
+        return restored, uid
 
-    async def _release_duplicate_nfc(self, spool_id: int, uid: str) -> None:
-        """Gleiche UID an einer anderen Spule (Tag wiederverwendet ohne Archivieren) → dort leeren."""
+    async def _expected_extra(self, before_extra: dict, extra_updates: dict) -> dict[str, str]:
+        """Extra-Felder (JSON-kodiert), die nach dem Schreiben in Spoolman stehen müssen – ohne nfc_id."""
+        expected = logic.merge_extra({k: v for k, v in before_extra.items() if k != logic.NFC_KEY}, extra_updates)
+        try:
+            known = await self.spoolman.known_extra_keys()
+        except SpoolmanError:
+            return expected
+        return {k: v for k, v in expected.items() if k in known}
+
+    async def _verify(self, spool_id: int, expected_extra: dict[str, str], uid: str) -> dict:
+        """Abgleich mit Spoolman: NFC-ID gesetzt und Extra-Felder wie erwartet. Repariert einmal, was sich reparieren
+        lässt; fehlt die NFC-ID danach immer noch, ist der Schreibvorgang fehlgeschlagen."""
+        try:
+            spool = await self.spoolman.get_spool(spool_id)
+            raw_fix: dict[str, str] = {}
+            if not logic.nfc_id(spool) and uid:
+                raw_fix[logic.NFC_KEY] = logic.encode_extra(uid)  # eigenes PATCH hat FilaMans UID überschrieben
+            extra = spool.get("extra") or {}
+            for key, value in expected_extra.items():
+                if extra.get(key) != value:
+                    raw_fix[key] = value
+            if raw_fix:
+                log.warning("Spule %s nach dem Schreiben korrigiert: %s", spool_id, sorted(raw_fix))
+                await self.spoolman.update_spool(spool_id, raw_extra=raw_fix, current=spool)
+                spool = await self.spoolman.get_spool(spool_id)
+        except SpoolmanError as exc:
+            raise ScaleError(f"Tag geschrieben, aber Spoolman ließ sich nicht prüfen: {exc}. Bitte erneut versuchen.") from exc
+        if not logic.nfc_id(spool):
+            raise ScaleError("Die Waage meldet „geschrieben“, aber in Spoolman ist keine NFC-ID angekommen "
+                             "(FilaMan hat Spoolman nicht aktualisiert). Tag auf der Waage lassen und erneut versuchen – "
+                             "passiert das wiederholt, die Waage neu starten.")
+        missing = [k for k, v in expected_extra.items() if (spool.get("extra") or {}).get(k) != v]
+        if missing:
+            raise ScaleError(f"Tag geschrieben, aber Spoolman hat die Felder {', '.join(missing)} nicht übernommen. "
+                             "Bitte erneut versuchen.")
+        return spool
+
+    async def _release_duplicate_nfc(self, spool_id: int, uid: str) -> list[dict]:
+        """Gleiche UID an einer anderen Spule (Tag wiederverwendet ohne Archivieren) → dort leeren.
+        Liefert die betroffenen Spulen, damit die UI warnen kann (ein Tag wurde einer Spule weggenommen)."""
         if not uid:
-            return
+            return []
         try:
             spools = await self.spoolman.list_spools(allow_archived=True)
         except SpoolmanError:
-            return
+            return []
+        released = []
         for other in spools:
             if other["id"] != spool_id and logic.nfc_id(other) == uid:
                 log.info("nfc_id %s war noch an Spule %s – wird dort geleert", uid, other["id"])
                 await self.spoolman.update_spool(other["id"], extra={logic.NFC_KEY: ""}, current=other)
+                if not other.get("archived"):
+                    released.append({"id": other["id"], "number": logic.parse_number(other.get("location")),
+                                     "label": logic.label_of(other)})
+                    await self._history("tag_released", "Tag wurde für eine andere Spule neu beschrieben – "
+                                        "diese Spule hat jetzt keinen Tag mehr", spool_id=other["id"],
+                                        number=other.get("location") or None, label=logic.label_of(other))
+        return released
 
     # --- Test -------------------------------------------------------------------
     async def test(self, ip: str) -> dict:

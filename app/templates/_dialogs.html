@@ -155,8 +155,22 @@
           <span class="font-semibold" x-text="$store.writer.spool.number ? '#' + $store.writer.spool.number : 'ohne Nummer'"></span>
           <span class="text-muted truncate max-w-48" x-text="spoolTitle($store.writer.spool)"></span>
         </div>
-        <div class="mt-6" x-show="['done','error'].includes($store.writer.phase)">
+        <template x-if="$store.writer.phase === 'done' && $store.writer.released.length">
+          <div class="mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 text-left text-sm text-amber-700 dark:text-amber-200">
+            <p class="font-semibold">Achtung: Dieser Tag gehörte bis eben zu einer anderen Spule</p>
+            <template x-for="r in $store.writer.released" :key="r.id">
+              <p><b x-text="r.number ? '#' + r.number : 'Spule ' + r.id"></b> · <span x-text="r.label"></span> hat jetzt keinen Tag mehr.</p>
+            </template>
+          </div>
+        </template>
+        <div class="mt-6" x-show="$store.writer.phase === 'done'">
           <button type="button" class="btn btn-primary w-full" @click="$store.writer.close()">OK</button>
+        </div>
+        <div class="mt-6 grid gap-2" x-show="$store.writer.phase === 'error'">
+          <button type="button" class="btn btn-primary w-full" @click="$store.writer.retry()" :disabled="!$store.status.scale.online">
+            {{ icon("refresh", "size-5") }}Erneut versuchen
+          </button>
+          <button type="button" class="btn btn-secondary w-full" @click="$store.writer.close()">Abbrechen</button>
         </div>
       </div>
     </template>
