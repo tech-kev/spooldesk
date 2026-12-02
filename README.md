@@ -48,11 +48,17 @@ Den Spulenzustand speichert ausschließlich Spoolman – SpoolDesk hat keine eig
 | Zustand | `extra.verpackt` | `location` | `archived` |
 |---|---|---|---|
 | Unbeschriftet (gekauft, noch keine Nummer) | `true` | leer | `false` |
+| Unbeschriftet – „Tag fehlt“ (Nummer vergeben, noch kein NFC-Tag) | egal | Nummer, `nfc_id` leer | `false` |
 | Verpackt | `true` | Nummer | `false` |
 | Im Einsatz | `false` | Nummer | `false` |
 | Leer | egal | egal | `true` |
 
 - `location` = die handgeschriebene Nummer auf NFC-Tag und Minigrip-Beutel.
+- Beschriftet ist eine Spule erst mit **Nummer und NFC-Tag**. Fehlt der Tag (z. B. „Nur Nummer speichern“ ohne Waage),
+  bleibt sie „Unbeschriftet – Tag fehlt“ und in der Beschriften-Liste – sie kann nie „Verpackt“ oder „Im Einsatz“ sein.
+- Wird eine Nummer von einer alten Spule übernommen (alte Spule archivieren), zeigt der vorhandene Tag noch auf die alte
+  Spule. SpoolDesk fragt deshalb sofort „Tag jetzt neu beschreiben?“ und schreibt ihn bei „Ja“ direkt. Liest die Waage
+  später trotzdem einen solchen veralteten Tag, bietet die Startseite das Umschreiben für die neue Spule an.
 - Das boolesche Spool-Extra-Feld `verpackt` legt SpoolDesk beim Verbinden mit Spoolman automatisch an
   (`POST /api/v1/field/spool/verpackt`), falls es fehlt.
 - Spulen ohne `verpackt`-Feld (Altbestand) gelten als nicht verpackt; Spulen ohne gültige Nummer (leer oder z. B.

@@ -98,11 +98,18 @@ def parse_number(location: str | None) -> int | None:
 
 
 def spool_state(spool: dict) -> str:
+    """Beschriftet ist eine Spule erst mit Nummer UND NFC-Tag – vorher bleibt sie "Unbeschriftet"."""
     if spool.get("archived"):
         return STATE_EMPTY
-    if parse_number(spool.get("location")) is None:
+    if parse_number(spool.get("location")) is None or not nfc_id(spool):
         return STATE_UNLABELED
     return STATE_PACKED if is_packed(spool) else STATE_IN_USE
+
+
+def needs_tag(spool: dict) -> bool:
+    """Nummer vergeben, aber (noch) kein Tag geschrieben."""
+    return (not spool.get("archived") and parse_number(spool.get("location")) is not None
+            and not nfc_id(spool))
 
 
 def used_numbers(spools: list[dict], exclude_id: int | None = None) -> set[int]:
@@ -152,6 +159,7 @@ def summarize(spool: dict) -> dict:
     vendor = filament.get("vendor") or {}
     color, colors = color_of(filament)
     state = spool_state(spool)
+    missing_tag = needs_tag(spool)
     location = spool.get("location") or ""
     return {
         "id": spool.get("id"),
@@ -159,7 +167,8 @@ def summarize(spool: dict) -> dict:
         "location": location,
         "location_invalid": bool(location.strip()) and parse_number(location) is None,
         "state": state,
-        "state_label": STATE_LABELS[state],
+        "state_label": "Tag fehlt" if missing_tag else STATE_LABELS[state],
+        "needs_tag": missing_tag,
         "packed": is_packed(spool),
         "has_packed_flag": has_packed_flag(spool),
         "archived": bool(spool.get("archived")),

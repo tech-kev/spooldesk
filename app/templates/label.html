@@ -87,7 +87,7 @@
             <span class="block truncate font-semibold" x-text="spoolTitle(s)"></span>
             <span class="block truncate text-sm text-muted"><template x-if="s.number"><span x-text="'#' + s.number + ' · Tag fehlt · '"></span></template><span x-text="s.vendor"></span><template x-if="s.location_invalid"><span> · Ort „<span x-text="s.location"></span>“</span></template></span>
           </span>
-          <span class="badge state-unbeschriftet">wählen</span>
+          <span class="badge state-unbeschriftet" x-text="s.needs_tag ? 'Tag fehlt' : 'wählen'"></span>
         </button>
       </template>
     </div>

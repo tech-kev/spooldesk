@@ -498,7 +498,7 @@ function labelPage() {
   const ids = (params.get("ids") || "").split(",").map(Number).filter(Boolean);
   return {
     ids, queue: [], current: null, number: null, suggested: null, packed: true, conflict: null,
-    busy: false, loading: true, done: [], saved: false,
+    busy: false, loading: true, done: [], parked: [], saved: false,
     async init() {
       await this.loadQueue();
       if (this.ids.length && this.queue.length) this.select(this.queue[0]);
@@ -546,30 +546,51 @@ function labelPage() {
       }
       this.busy = true;
       try {
+        let tookOver = false;
         if (!this.saved || this.current.number !== this.number) {
           const r = await api("POST", `/api/spools/${this.current.id}/number`,
             { number: this.number, packed: this.packed, archive_conflict: archiveConflict }, { raw: true });
           if (r.status === 409) { this.conflict = r.data.conflict; return; }
           if (!r.ok) throw new Error((r.data && r.data.detail) || "Speichern fehlgeschlagen");
           this.current = r.data.spool; this.conflict = null; this.saved = true;
+          tookOver = !!r.data.archived_conflict;
           toast(`Nummer ${this.number} gespeichert`, "success");
-          if (r.data.archived_conflict && !withTag) {
-            toast(`Wichtig: Der Tag ${this.number} zeigt noch auf die archivierte Spule – bitte neu beschreiben.`, "warn", 9000);
-          }
         }
         if (withTag) {
           const res = await actions.writeTag(this.current, { packed: this.packed });
-          if (!res) return; // Fehler steht im Dialog; Nummer bleibt gespeichert
+          if (!res) return; // Fehler steht im Dialog; Nummer bleibt gespeichert, Spule bleibt in der Liste
           this.current = res;
+          this.finishCurrent();
+          return;
         }
-        this.finishCurrent();
+        if (this.current.nfc_id) { this.finishCurrent(); return; } // hatte schon einen Tag (nur umnummeriert)
+        if (tookOver) {
+          // Der vorhandene Tag zeigt noch auf die archivierte Spule → jetzt neu beschreiben
+          const res = await actions.promptTag(this.current, { takeover: true });
+          if (res) { this.current = res; this.finishCurrent(); return; }
+        } else {
+          toast(`#${this.number} bleibt unter „Beschriften“, bis der Tag geschrieben ist.`, "info", 6000);
+        }
+        this.parkCurrent();
       } catch (e) { toast(e.message, "error"); } finally { this.busy = false; }
     },
     finishCurrent() {
       this.done.push(this.current);
       this.queue = this.queue.filter((s) => s.id !== this.current.id);
       this.current = null; this.saved = false;
-      if (this.queue.length) this.select(this.queue[0]);
+      this.selectNext();
+    },
+    // Nummer gespeichert, Tag fehlt noch: Spule bleibt in der Liste ("Tag fehlt"), weiter mit der nächsten
+    parkCurrent() {
+      const cur = this.current;
+      this.parked.push(cur.id);
+      this.queue = this.queue.filter((s) => s.id !== cur.id).concat([cur]);
+      this.current = null; this.saved = false;
+      this.selectNext();
+    },
+    selectNext() {
+      const next = this.queue.find((s) => !this.parked.includes(s.id));
+      if (next) this.select(next);
     },
     skip() { this.current = null; this.saved = false; },
   };

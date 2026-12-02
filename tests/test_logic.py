@@ -81,12 +81,24 @@ def test_number_conflict_detection():
 # --- Zustand --------------------------------------------------------------------
 
 def test_states():
+    tag = {"nfc_id": '"4:a1"'}
     assert logic.spool_state(spool(1, None, extra={"verpackt": "true"})) == logic.STATE_UNLABELED
-    assert logic.spool_state(spool(1, "3", extra={"verpackt": "true"})) == logic.STATE_PACKED
-    assert logic.spool_state(spool(1, "3", extra={"verpackt": "false"})) == logic.STATE_IN_USE
-    assert logic.spool_state(spool(1, "3")) == logic.STATE_IN_USE  # Altbestand ohne Feld
+    assert logic.spool_state(spool(1, "3", extra={"verpackt": "true", **tag})) == logic.STATE_PACKED
+    assert logic.spool_state(spool(1, "3", extra={"verpackt": "false", **tag})) == logic.STATE_IN_USE
+    assert logic.spool_state(spool(1, "3", extra=tag)) == logic.STATE_IN_USE  # Altbestand ohne Feld
     assert logic.spool_state(spool(1, "3", archived=True)) == logic.STATE_EMPTY
     assert logic.spool_state(spool(1, "Verpackt")) == logic.STATE_UNLABELED
+
+
+def test_number_without_tag_is_never_in_use():
+    for extra in ({"verpackt": "false"}, {"verpackt": "true"}, {}, {"nfc_id": '""'}):
+        s = spool(1, "67", extra=extra)
+        assert logic.spool_state(s) == logic.STATE_UNLABELED
+        assert logic.needs_tag(s)
+        summary = logic.summarize(s)
+        assert summary["state_label"] == "Tag fehlt" and summary["number"] == 67
+    assert not logic.needs_tag(spool(1, None))
+    assert not logic.needs_tag(spool(1, "67", archived=True))
 
 
 def test_filaman_payload_matches_rfid_js():

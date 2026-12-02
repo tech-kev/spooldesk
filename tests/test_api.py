@@ -110,7 +110,7 @@ async def test_settings_are_normalized(app_env):
 async def test_spools_list_and_number_flow(app_env):
     http, fake, _ = app_env
     await setup_login(http)
-    a = fake.add_spool(location="1", extra={"verpackt": "false"})
+    a = fake.add_spool(location="1", extra={"verpackt": "false", "nfc_id": json.dumps("4:a")})
     b = fake.add_spool(location="3", extra={"verpackt": "true", "nfc_id": json.dumps("4:old")})
     new = fake.add_spool(extra={"verpackt": "true"})
     r = (await http.get("/api/spools")).json()
@@ -132,9 +132,15 @@ async def test_spools_list_and_number_flow(app_env):
     assert fake.spools[new["id"]]["extra"]["verpackt"] == "true"
     assert (await http.get("/api/next-number")).json()["next_number"] == 2
 
+    # Nummer ohne Tag → bleibt "Unbeschriftet" (Tag fehlt), nie "Im Einsatz"
+    s = (await http.get(f"/api/spools/{new['id']}")).json()["spool"]
+    assert s["state"] == "unbeschriftet" and s["needs_tag"] and s["state_label"] == "Tag fehlt"
+    assert new["id"] in [x["id"] for x in (await http.get("/api/spools?state=unbeschriftet")).json()["spools"]]
+
     # Auspacken
     r = await http.post(f"/api/spools/{new['id']}/unpack")
-    assert r.json()["spool"]["state"] == "im_einsatz"
+    assert r.json()["spool"]["packed"] is False
+    assert r.json()["spool"]["state"] == "unbeschriftet"
 
     # Archivieren nur mit Bestätigung
     assert (await http.post(f"/api/spools/{a['id']}/archive", json={})).status_code == 400
