@@ -108,6 +108,11 @@ async def label_page(request: Request):
     return render(request, "label.html", "beschriften", "Beschriften")
 
 
+@router.get("/leerspule", response_class=HTMLResponse)
+async def empty_reel_page(request: Request):
+    return render(request, "emptyreel.html", "leerspule", "Leerspule anlegen")
+
+
 @router.get("/import", response_class=HTMLResponse)
 async def import_page(request: Request):
     return render(request, "import.html", "import", "Import")

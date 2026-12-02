@@ -36,6 +36,7 @@ function swatch(s) {
 
 function spoolTitle(s) {
   if (!s) return "";
+  if (s.placeholder) return "Leerspule (leer gekauft)";
   const name = s.name || "";
   const material = s.material || "";
   // Name enthält das Material schon ("PLA Pure Baby Blue") → nicht doppelt anzeigen
@@ -76,15 +77,30 @@ function fmtDay(v) {
   return d.toLocaleDateString("de-DE", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
 }
 
-const SOURCE_LABELS = { scale: "Waage", tool: "Tool", other: "Andere", system: "System" };
+const SOURCE_LABELS = { scale: "Waage", tool: "Tool", telegram: "Telegram", other: "Andere", system: "System" };
 function sourceLabel(s) { return SOURCE_LABELS[s] || s; }
 function sourceDot(s) {
-  return { scale: "bg-violet-500", tool: "bg-sky-500", other: "bg-zinc-400", system: "bg-zinc-600" }[s] || "bg-zinc-400";
+  return { scale: "bg-violet-500", tool: "bg-sky-500", telegram: "bg-cyan-500", other: "bg-zinc-400", system: "bg-zinc-600" }[s] || "bg-zinc-400";
+}
+
+// Leerspulen: "Standard 4, 12 · ABS/ASA 17"
+const REEL_TYPE_LABELS = { standard: "Standard", abs_asa: "ABS/ASA" };
+function reelTypeOfMaterial(material) {
+  const m = (material || "").trim().toUpperCase();
+  return m.startsWith("ABS") || m.startsWith("ASA") ? "abs_asa" : "standard";
+}
+function reelSummary(list) {
+  if (!list || !list.length) return "";
+  return ["standard", "abs_asa"].map((t) => {
+    const nums = list.filter((r) => r.reel_type === t).map((r) => r.number);
+    return nums.length ? `${REEL_TYPE_LABELS[t]} ${nums.join(", ")}` : "";
+  }).filter(Boolean).join(" · ");
 }
 
 const ACTION_LABELS = {
   added: "Spule angelegt", updated: "Spule geändert", deleted: "Spule gelöscht",
   tag_read: "Tag gelesen", tag_write_ok: "Tag geschrieben", tag_write_failed: "Tag schreiben fehlgeschlagen",
+  prompt_sent: "Telegram: Frage gesendet", answered: "Telegram: beantwortet",
   connected: "Verbunden", disconnected: "Verbindung weg", field_created: "Extra-Feld angelegt",
 };
 function historyTitle(e) {
@@ -92,12 +108,13 @@ function historyTitle(e) {
     const base = ACTION_LABELS[e.action] || e.action;
     return e.message ? `${base} – ${e.message}` : base;
   }
+  if (e.kind === "telegram") return e.message || ACTION_LABELS[e.action] || e.action;
   const who = e.kind === "scale" ? "Waage" : "Spoolman";
   if (e.action === "connected" || e.action === "disconnected") return e.message || `${who}: ${ACTION_LABELS[e.action]}`;
   return e.message || ACTION_LABELS[e.action] || e.action;
 }
 
-const FIELD_LABELS = { remaining_weight: "Restgewicht", location: "Nummer", verpackt: "Verpackt", archived: "Archiviert", nfc_id: "NFC-Tag" };
+const FIELD_LABELS = { remaining_weight: "Restgewicht", location: "Nummer", verpackt: "Verpackt", archived: "Archiviert", nfc_id: "NFC-Tag", leerspule: "Leerspule" };
 const OTHER_LABELS = { comment: "Kommentar", price: "Preis", lot_nr: "Charge", initial_weight: "Startgewicht", spool_weight: "Leergewicht", filament: "Filament" };
 function fmtVal(field, v) {
   if (v === null || v === undefined || v === "") return "–";
@@ -125,6 +142,48 @@ function toast(message, type = "info", ms = 4500) {
   if (window.Alpine) Alpine.store("toast").show(message, type, ms);
 }
 
+// Nummernvorschlag inkl. Rückfrage "Refill oder mit Spule?" für Altbestand
+const numbers = {
+  async askRefill(s) {
+    const v = await Alpine.store("choice").ask({
+      title: "Refill oder mit Spule?",
+      message: `${spoolTitle(s)} (${s.vendor || "ohne Hersteller"}): Kam das Filament als Refill (ohne Spule) oder mit eigener Spule?\nRefills bekommen bevorzugt die Nummer einer passenden Leerspule.`,
+      options: [{ value: "refill", label: "Refill (ohne Spule)", primary: true },
+        { value: "spool", label: "Mit Spule" }],
+    });
+    if (!v) return null;
+    const r = await api("POST", `/api/spools/${s.id}/refill`, { refill: v === "refill" });
+    window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.spool }));
+    return r.spool;
+  },
+  // → { spool, suggestion, reels, next }
+  async suggest(s) {
+    let r = await api("GET", `/api/next-number?spool_id=${s.id}`);
+    if (r.suggestion && r.suggestion.refill_unknown) {
+      const updated = await numbers.askRefill(s);
+      if (updated) { s = { ...s, ...updated }; r = await api("GET", `/api/next-number?spool_id=${s.id}`); }
+    }
+    return { spool: s, suggestion: r.suggestion, reels: r.free_empty_reels, next: r.next_number };
+  },
+  // POST /number; beantwortet "Refill oder mit Spule?" bei Bedarf und versucht es einmal erneut
+  async post(s, body) {
+    let r = await api("POST", `/api/spools/${s.id}/number`, body, { raw: true });
+    if (r.status === 409 && r.data && r.data.reason === "refill_unknown") {
+      const updated = await numbers.askRefill(s);
+      if (!updated) return { status: 499, ok: false, data: null };
+      r = await api("POST", `/api/spools/${s.id}/number`, { ...body, refill: updated.refill }, { raw: true });
+    }
+    return r;
+  },
+  async confirmDissolve(rc, number, s) {
+    return Alpine.store("confirm").ask({
+      title: `Leerspule #${number} auflösen?`,
+      message: `${rc.detail}.\nAusnahme: Die Leerspule wird aufgelöst und ${spoolTitle(s)} bekommt trotzdem die Nummer ${number}. Der Tag der Leerspule muss danach neu beschrieben werden.`,
+      confirmText: "Leerspule auflösen & Nummer übernehmen", danger: true,
+    });
+  },
+};
+
 // Aktionen, die von mehreren Seiten aus genutzt werden
 const actions = {
   async unpack(s) {
@@ -141,20 +200,82 @@ const actions = {
       return r.spool;
     } catch (e) { toast(e.message, "error"); return null; }
   },
-  async archive(s) {
-    const ok = await Alpine.store("confirm").ask({
-      title: `Spule ${s.number ? "#" + s.number : ""} archivieren?`,
-      message: `${spoolTitle(s)} (${s.vendor}) gilt danach als leer.\nDie Nummer wird frei und die NFC-ID der Spule wird geleert, damit der Tag wiederverwendet werden kann.`,
-      confirmText: "Archivieren", danger: true,
+  // Archivieren mit zwei Wegen. Liefert true (Leerspule behalten), false (Spule weg) oder null (abgebrochen).
+  async askArchiveMode(s, note = "") {
+    const num = s.number ? "#" + s.number : "";
+    const type = REEL_TYPE_LABELS[s.spulentyp || reelTypeOfMaterial(s.material)];
+    const options = [];
+    if (s.number) {
+      options.push({ value: "keep", label: "Leer – Leerspule behalten", primary: true,
+        hint: `Nr. ${s.number} nur für Refill ${type} (Tag + Beutel bleiben an der Spule)` });
+    }
+    options.push({ value: "gone", label: "Spule weg – Nummer wird frei", danger: true,
+      hint: s.number ? `Nr. ${s.number} ist danach normal vergebbar` : "Spule hat keine Nummer" });
+    const v = await Alpine.store("choice").ask({
+      title: `Spule ${num} archivieren?`,
+      message: `${spoolTitle(s)} (${s.vendor || "ohne Hersteller"}) gilt danach als leer. Die NFC-ID der Spule wird geleert.` + (note ? "\n" + note : ""),
+      options,
     });
-    if (!ok) return null;
+    return v === null ? null : v === "keep";
+  },
+  async archive(s) {
+    const keep = await actions.askArchiveMode(s);
+    if (keep === null) return null;
     try {
-      const r = await api("POST", `/api/spools/${s.id}/archive`, { confirm: true });
-      toast(`Spule archiviert – Nummer ${s.number || ""} ist frei`, "success");
+      const r = await api("POST", `/api/spools/${s.id}/archive`, { confirm: true, keep_reel: keep });
+      toast(keep && r.spool.is_empty_reel_free
+        ? `Archiviert – Nr. ${s.number} ist jetzt Leerspule (${r.spool.spulentyp_label}), nur für Refill`
+        : `Spule archiviert${s.number ? " – Nummer " + s.number + " ist frei" : ""}`, "success", 6000);
       window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.spool }));
       Alpine.store("detail").close();
       return r.spool;
     } catch (e) { toast(e.message, "error"); return null; }
+  },
+  async dissolveReel(s) {
+    const ok = await Alpine.store("confirm").ask({
+      title: `Leerspule #${s.number} auflösen?`,
+      message: `Z. B. wenn die Spule kaputt ist oder verschenkt wurde. Nr. ${s.number} ist danach frei und wird normal vergeben.\nEin vorhandener Tag zeigt weiter auf die alte Spule – bei Wiederverwendung neu beschreiben.`,
+      confirmText: "Leerspule auflösen", danger: true,
+    });
+    if (!ok) return null;
+    try {
+      await api("POST", `/api/empty-reels/${s.id}/dissolve`, { confirm: true });
+      toast(`Leerspule #${s.number} aufgelöst – Nummer ist frei`, "success");
+      window.dispatchEvent(new CustomEvent("spool-updated", { detail: { ...s, is_empty_reel_free: false } }));
+      Alpine.store("detail").close();
+      return true;
+    } catch (e) { toast(e.message, "error"); return null; }
+  },
+  // Refill auf eine freie Leerspule setzen: Refill wählen → Nummer übernehmen → Tag sofort schreiben
+  async fillReel(reel) {
+    const label = reel.reel_type_label || REEL_TYPE_LABELS[reel.reel_type];
+    const s = await Alpine.store("picker").choose({
+      title: `Welches Refill kommt auf Leerspule #${reel.number}?`,
+      hint: `Nur unbeschriftete Refills vom Typ ${label}.`,
+      states: "unbeschriftet",
+      filter: (x) => x.refill === true && !x.number && x.spulentyp === reel.reel_type,
+      empty: `Keine unbeschrifteten Refills vom Typ ${label}. Neue Refills kommen über den KI-Import (Schalter „Refill“); ` +
+        "Altbestand erscheint hier erst, wenn er als Refill markiert ist (Nummer vergeben → „Refill oder mit Spule?“).",
+    });
+    if (!s) return null;
+    const ok = await Alpine.store("confirm").ask({
+      title: `Nr. ${reel.number} an dieses Refill vergeben?`,
+      message: `${spoolTitle(s)} (${s.vendor || "ohne Hersteller"}) bekommt die Nummer der Leerspule #${reel.number}.\nDanach wird der Tag sofort für das Refill neu geschrieben.`,
+      confirmText: "Vergeben & Tag schreiben",
+    });
+    if (!ok) return null;
+    try {
+      const r = await api("POST", `/api/spools/${s.id}/number`, { number: reel.number });
+      toast(`Nr. ${reel.number} an ${spoolTitle(r.spool)} vergeben`, "success");
+      window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.spool }));
+      if (!Alpine.store("status").scale.online) return actions.promptTag(r.spool, { takeover: true });
+      return actions.writeTag(r.spool);
+    } catch (e) { toast(e.message, "error"); return null; }
+  },
+  async fillReelByNumber() {
+    const reel = await Alpine.store("reelPick").choose();
+    if (reel) return actions.fillReel(reel);
+    return null;
   },
   number(s, opts = {}) { return Alpine.store("numberDlg").show(s, opts); },
   async writeTag(s, opts = {}) {
@@ -226,9 +347,44 @@ document.addEventListener("alpine:init", () => {
     },
   });
 
+  // Auswahl mit mehreren Optionen: ask({ title, message, options: [{ value, label, hint, primary, danger }] })
+  Alpine.store("choice", {
+    open: false, title: "", message: "", options: [], cancelText: "Abbrechen", _resolve: null,
+    ask({ title, message = "", options = [], cancelText = "Abbrechen" }) {
+      if (this._resolve) this._resolve(null);
+      Object.assign(this, { title, message, options, cancelText, open: true });
+      return new Promise((resolve) => { this._resolve = resolve; });
+    },
+    answer(v) {
+      this.open = false;
+      if (this._resolve) { const r = this._resolve; this._resolve = null; r(v); }
+    },
+  });
+
+  // Freie Leerspule per Nummer wählen (Waage: leerer/unbekannter Tag → "Refill auf Leerspule")
+  Alpine.store("reelPick", {
+    open: false, reels: [], number: null, error: "", loading: false, _resolve: null,
+    async choose() {
+      Object.assign(this, { open: true, reels: [], number: null, error: "", loading: true });
+      try { this.reels = (await api("GET", "/api/next-number")).free_empty_reels; } catch (e) { toast(e.message, "error"); }
+      this.loading = false;
+      return new Promise((resolve) => { this._resolve = resolve; });
+    },
+    pick(n) {
+      const reel = this.reels.find((r) => r.number === Number(n));
+      if (!reel) { this.error = `Nr. ${n} ist keine freie Leerspule.`; return; }
+      this.close(reel);
+    },
+    close(v = null) {
+      this.open = false;
+      if (this._resolve) { const r = this._resolve; this._resolve = null; r(v); }
+    },
+  });
+
   Alpine.store("status", {
     scale: { online: false, tag: { state: "none" }, ip: "" },
     spoolman: { online: false },
+    telegram: { state: "off" },
     sse: null,
     init() { if (!document.body.dataset.auth) this.connect(); },
     connect() {
@@ -245,6 +401,7 @@ document.addEventListener("alpine:init", () => {
       es.addEventListener("history", (ev) => window.dispatchEvent(new CustomEvent("history-entry", { detail: JSON.parse(ev.data) })));
       es.addEventListener("write_progress", (ev) => Alpine.store("writer").progress(JSON.parse(ev.data)));
       es.addEventListener("inventory", (ev) => window.dispatchEvent(new CustomEvent("inventory-state", { detail: JSON.parse(ev.data) })));
+      es.addEventListener("telegram_status", (ev) => { this.telegram = JSON.parse(ev.data); });
       es.onerror = () => { /* Browser verbindet selbst neu (retry: 3000) */ };
     },
     async connectScale() {
@@ -268,23 +425,25 @@ document.addEventListener("alpine:init", () => {
   });
 
   Alpine.store("numberDlg", {
-    open: false, spool: null, number: null, suggested: null, packed: true, conflict: null, busy: false, _resolve: null,
+    open: false, spool: null, number: null, suggested: null, suggestion: null, packed: true, conflict: null,
+    reelConflict: null, busy: false, _resolve: null,
     async show(s, { packed } = {}) {
-      this.spool = s; this.conflict = null; this.busy = false;
+      this.spool = s; this.conflict = null; this.reelConflict = null; this.suggestion = null; this.busy = false;
       this.packed = packed !== undefined ? packed : (s.has_packed_flag ? s.packed : true);
       this.number = s.number; this.suggested = "…"; this.open = true;
+      const promise = new Promise((resolve) => { this._resolve = resolve; });
       try {
-        const r = await api("GET", "/api/next-number");
-        this.suggested = r.next_number;
-        if (!this.number) this.number = r.next_number;
+        const r = await numbers.suggest(s);
+        this.spool = r.spool; this.suggestion = r.suggestion; this.suggested = r.suggestion.number;
+        if (!this.number) this.number = r.suggestion.number;
       } catch (e) { this.suggested = "?"; }
-      return new Promise((resolve) => { this._resolve = resolve; });
+      return promise;
     },
     close(result = null) {
       this.open = false;
       if (this._resolve) { const r = this._resolve; this._resolve = null; r(result); }
     },
-    async save(archiveConflict = false) {
+    async save(archiveConflict = false, dissolveReel = false) {
       if (!(this.number > 0)) return;
       if (archiveConflict) {
         const c = this.conflict;
@@ -295,19 +454,23 @@ document.addEventListener("alpine:init", () => {
         });
         if (!ok) return;
       }
+      if (dissolveReel && !(await numbers.confirmDissolve(this.reelConflict, this.number, this.spool))) return;
       this.busy = true;
       try {
-        const r = await api("POST", `/api/spools/${this.spool.id}/number`, {
-          number: this.number, packed: this.packed, archive_conflict: archiveConflict,
-        }, { raw: true });
-        if (r.status === 409) { this.conflict = r.data.conflict; return; }
+        const r = await numbers.post(this.spool, {
+          number: this.number, packed: this.packed, archive_conflict: archiveConflict, dissolve_empty_reel: dissolveReel,
+        });
+        if (r.status === 499) return;
+        if (r.status === 409) {
+          this.conflict = r.data.conflict || null; this.reelConflict = r.data.empty_reel ? r.data : null;
+          return;
+        }
         if (!r.ok) throw new Error((r.data && r.data.detail) || "Speichern fehlgeschlagen");
         toast(`Nummer ${this.number} gespeichert`, "success");
         window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.data.spool }));
         this.close(r.data.spool);
-        if (r.data.archived_conflict || !r.data.spool.nfc_id) {
-          actions.promptTag(r.data.spool, { takeover: !!r.data.archived_conflict });
-        }
+        const tookOver = !!(r.data.archived_conflict || r.data.took_empty_reel);
+        if (tookOver || !r.data.spool.nfc_id) actions.promptTag(r.data.spool, { takeover: tookOver });
       } catch (e) { toast(e.message, "error"); } finally { this.busy = false; }
     },
   });
@@ -370,10 +533,15 @@ document.addEventListener("alpine:init", () => {
   });
 
   Alpine.store("picker", {
-    open: false, title: "", hint: "", q: "", spools: [], _resolve: null,
-    async choose({ title = "Spule wählen", hint = "", states = "unbeschriftet,verpackt,im_einsatz" } = {}) {
-      Object.assign(this, { open: true, title, hint, q: "", spools: [] });
-      try { this.spools = (await api("GET", `/api/spools?state=${states}`)).spools; } catch (e) { toast(e.message, "error"); }
+    open: false, title: "", hint: "", q: "", spools: [], empty: "", loading: false, _resolve: null,
+    async choose({ title = "Spule wählen", hint = "", states = "unbeschriftet,verpackt,im_einsatz", filter = null,
+      empty = "Keine passenden Spulen." } = {}) {
+      Object.assign(this, { open: true, title, hint, q: "", spools: [], empty, loading: true });
+      try {
+        const list = (await api("GET", `/api/spools?state=${states}`)).spools;
+        this.spools = filter ? list.filter(filter) : list;
+      } catch (e) { toast(e.message, "error"); }
+      this.loading = false;
       return new Promise((resolve) => { this._resolve = resolve; });
     },
     filtered() {
@@ -403,7 +571,7 @@ document.addEventListener("alpine:init", () => {
 
 function scalePage() {
   return {
-    spool: null, stale: null, loading: false, loadedFor: null, timers: [],
+    spool: null, stale: null, reel: null, loading: false, loadedFor: null, timers: [],
     init() {
       this.sync(Alpine.store("status").scale);
       window.addEventListener("scale-status", (ev) => this.sync(ev.detail.now, ev.detail.prev));
@@ -423,7 +591,7 @@ function scalePage() {
           this.timers = [3000, 7000, 12000].map((ms) => setTimeout(() => this.load(tag.spool_id, true), ms));
         }
       } else if (tag.state !== "spool" && !(now && now.job)) {
-        this.spool = null; this.stale = null; this.loadedFor = null;
+        this.spool = null; this.stale = null; this.reel = null; this.loadedFor = null;
       }
     },
     async load(id, quiet = false) {
@@ -432,10 +600,16 @@ function scalePage() {
         const r = await api("GET", `/api/spools/${id}`, undefined, { raw: true });
         if (!(this.tag.state === "spool" && this.tag.spool_id === id)) return;
         if (r.status === 404) {
-          this.spool = null; this.loadedFor = id; this.stale = { id, spool: null, successor: null };
+          this.spool = null; this.reel = null; this.loadedFor = id; this.stale = { id, spool: null, successor: null };
           return;
         }
         if (!r.ok) throw new Error((r.data && r.data.detail) || `Fehler ${r.status}`);
+        if (r.data.spool.is_empty_reel_free) {
+          // Tag einer freien Leerspule: Refill drauf → Nummer übernehmen und Tag neu schreiben
+          this.spool = null; this.stale = null; this.loadedFor = id; this.reel = r.data.spool;
+          return;
+        }
+        this.reel = null;
         if (r.data.spool.archived) {
           // Tag zeigt auf eine archivierte Spule → evtl. hat eine neue Spule die Nummer übernommen
           const old = r.data.spool;
@@ -452,6 +626,10 @@ function scalePage() {
         if (!quiet) toast(e.message, "error");
       } finally { this.loading = false; }
     },
+    fillReel() {
+      const r = this.reel;
+      return actions.fillReel({ number: r.number, reel_type: r.spulentyp, reel_type_label: r.spulentyp_label });
+    },
     async writeForUnknown() {
       const s = await Alpine.store("picker").choose({
         title: "Tag für welche Spule?", hint: "Der Tag auf der Waage wird mit dieser Spule beschrieben.",
@@ -465,9 +643,11 @@ function spoolsPage() {
   const params = new URLSearchParams(location.search);
   return {
     state: params.get("state") || "aktiv", q: params.get("q") || "", spools: [], counts: {}, loading: true, nextNumber: null,
+    reels: [],
     filters: [
       { key: "aktiv", label: "Alle aktiven" }, { key: "unbeschriftet", label: "Unbeschriftet" },
-      { key: "verpackt", label: "Verpackt" }, { key: "im_einsatz", label: "Im Einsatz" }, { key: "leer", label: "Leer" },
+      { key: "verpackt", label: "Verpackt" }, { key: "im_einsatz", label: "Im Einsatz" },
+      { key: "leerspule", label: "Leerspulen" }, { key: "leer", label: "Leer" },
     ],
     init() {
       this.load();
@@ -487,7 +667,7 @@ function spoolsPage() {
       const st = this.state === "aktiv" ? "unbeschriftet,verpackt,im_einsatz" : this.state;
       try {
         const r = await api("GET", `/api/spools?state=${st}&q=${encodeURIComponent(this.q)}`);
-        this.spools = r.spools; this.counts = r.counts; this.nextNumber = r.next_number;
+        this.spools = r.spools; this.counts = r.counts; this.nextNumber = r.next_number; this.reels = r.free_empty_reels;
         history.replaceState(null, "", `?state=${this.state}${this.q ? "&q=" + encodeURIComponent(this.q) : ""}`);
       } catch (e) { toast(e.message, "error"); } finally { this.loading = false; }
     },
@@ -498,8 +678,8 @@ function labelPage() {
   const params = new URLSearchParams(location.search);
   const ids = (params.get("ids") || "").split(",").map(Number).filter(Boolean);
   return {
-    ids, queue: [], current: null, number: null, suggested: null, packed: true, conflict: null,
-    busy: false, loading: true, done: [], parked: [], saved: false,
+    ids, queue: [], current: null, number: null, suggested: null, suggestion: null, packed: true, conflict: null,
+    reelConflict: null, reels: [], busy: false, loading: true, done: [], parked: [], saved: false,
     async init() {
       await this.loadQueue();
       if (this.ids.length && this.queue.length) this.select(this.queue[0]);
@@ -519,22 +699,26 @@ function labelPage() {
         } else {
           list = (await api("GET", "/api/spools?state=unbeschriftet")).spools;
         }
+        this.reels = (await api("GET", "/api/next-number")).free_empty_reels;
         this.queue = list.filter((s) => !this.done.some((d) => d.id === s.id));
       } catch (e) { toast(e.message, "error"); } finally { this.loading = false; }
     },
     get scaleOnline() { return Alpine.store("status").scale.online; },
     async select(s) {
-      this.current = s; this.conflict = null; this.saved = !!s.number;
+      this.current = s; this.conflict = null; this.reelConflict = null; this.saved = !!s.number;
       this.packed = s.has_packed_flag ? s.packed : true;
-      this.number = s.number || null; this.suggested = null;
+      this.number = s.number || null; this.suggested = null; this.suggestion = null;
       try {
-        const r = await api("GET", "/api/next-number");
-        this.suggested = r.next_number;
-        if (!this.number) this.number = r.next_number;
+        const r = await numbers.suggest(s);
+        if (this.current && this.current.id === s.id) {
+          this.current = r.spool; this.suggestion = r.suggestion; this.reels = r.reels;
+          this.suggested = r.suggestion.number;
+          if (!this.number) this.number = r.suggestion.number;
+        }
       } catch (e) { toast(e.message, "error"); }
       this.$nextTick(() => { const el = document.getElementById("labelNumber"); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); });
     },
-    async save(withTag, archiveConflict = false) {
+    async save(withTag, archiveConflict = false, dissolveReel = false) {
       if (!(this.number > 0) || !this.current) return;
       if (archiveConflict) {
         const c = this.conflict;
@@ -545,16 +729,22 @@ function labelPage() {
         });
         if (!ok) return;
       }
+      if (dissolveReel && !(await numbers.confirmDissolve(this.reelConflict, this.number, this.current))) return;
       this.busy = true;
       try {
         let tookOver = false;
         if (!this.saved || this.current.number !== this.number) {
-          const r = await api("POST", `/api/spools/${this.current.id}/number`,
-            { number: this.number, packed: this.packed, archive_conflict: archiveConflict }, { raw: true });
-          if (r.status === 409) { this.conflict = r.data.conflict; return; }
+          const r = await numbers.post(this.current, { number: this.number, packed: this.packed,
+            archive_conflict: archiveConflict, dissolve_empty_reel: dissolveReel });
+          if (r.status === 499) return;
+          if (r.status === 409) {
+            this.conflict = r.data.conflict || null; this.reelConflict = r.data.empty_reel ? r.data : null;
+            return;
+          }
           if (!r.ok) throw new Error((r.data && r.data.detail) || "Speichern fehlgeschlagen");
-          this.current = r.data.spool; this.conflict = null; this.saved = true;
-          tookOver = !!r.data.archived_conflict;
+          this.current = r.data.spool; this.conflict = null; this.reelConflict = null; this.saved = true;
+          tookOver = !!(r.data.archived_conflict || r.data.took_empty_reel);
+          if (r.data.took_empty_reel) this.reels = this.reels.filter((x) => x.number !== this.number);
           toast(`Nummer ${this.number} gespeichert`, "success");
         }
         if (withTag) {
@@ -594,6 +784,45 @@ function labelPage() {
       if (next) this.select(next);
     },
     skip() { this.current = null; this.saved = false; },
+  };
+}
+
+function emptyReelPage() {
+  return {
+    step: "type", reelType: "standard", number: null, suggested: null, reels: [], error: "", conflict: null,
+    busy: false, last: null, created: [],
+    async init() { await this.refresh(); },
+    get scaleOnline() { return Alpine.store("status").scale.online; },
+    async refresh() {
+      try {
+        const r = await api("GET", "/api/next-number");
+        this.suggested = r.next_number; this.number = r.next_number; this.reels = r.free_empty_reels;
+      } catch (e) { toast(e.message, "error"); }
+    },
+    chooseType(t) { this.reelType = t; this.step = "number"; this.error = ""; this.conflict = null; },
+    async save(withTag) {
+      if (!(this.number > 0)) return;
+      this.busy = true; this.error = ""; this.conflict = null;
+      try {
+        const r = await api("POST", "/api/empty-reels",
+          { number: this.number, reel_type: this.reelType, confirm: true }, { raw: true });
+        if (!r.ok) {
+          this.error = (r.data && r.data.detail) || "Anlegen fehlgeschlagen";
+          this.conflict = (r.data && (r.data.conflict || r.data.empty_reel)) || null;
+          return;
+        }
+        let reel = r.data.spool;
+        toast(`Leerspule #${reel.number} (${REEL_TYPE_LABELS[this.reelType]}) angelegt`, "success");
+        if (withTag) {
+          const res = await actions.writeTag(reel);
+          if (res) reel = res;
+        }
+        this.last = { ...reel, tag: !!reel.nfc_id };
+        this.created.push(this.last);
+        this.step = "done";
+      } catch (e) { toast(e.message, "error"); } finally { this.busy = false; }
+    },
+    async again() { this.step = "number"; this.error = ""; this.conflict = null; await this.refresh(); },
   };
 }
 

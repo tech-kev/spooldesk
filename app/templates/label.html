@@ -15,6 +15,14 @@
     <a href="/beschriften" class="btn btn-ghost btn-sm" x-show="ids.length">Alle zeigen</a>
   </section>
 
+  <section class="flex items-center gap-3">
+    <p class="min-w-0 flex-1 text-sm text-muted">
+      <span x-show="reels.length">Leerspulen frei: <span class="font-semibold text-fg" x-text="reelSummary(reels)"></span></span>
+      <span x-show="!reels.length">Keine freien Leerspulen.</span>
+    </p>
+    <a href="/leerspule" class="btn btn-secondary btn-sm shrink-0">{{ icon("reel", "size-5") }}Leerspule anlegen</a>
+  </section>
+
   {# Aktuelle Spule #}
   <template x-if="current">
     <section class="card overflow-hidden" id="labelNumber">
@@ -33,7 +41,16 @@
           <input id="labelInput" type="number" inputmode="numeric" min="1" class="input h-16 flex-1 text-center text-4xl font-black tabular-nums" x-model.number="number">
           <button type="button" class="btn btn-secondary size-16 text-2xl" @click="number = (number || 0) + 1" aria-label="plus">+</button>
         </div>
-        <p class="mt-2 text-xs text-muted">Diese Nummer auf Tag und Beutel schreiben.</p>
+        <template x-if="suggestion && suggestion.empty_reel">
+          <p class="mt-2 rounded-xl bg-sky-500/10 px-3 py-2 text-sm text-sky-700 dark:text-sky-300">
+            Refill → freie Leerspule #<span x-text="suggestion.number"></span> (<span x-text="suggestion.reel_type_label"></span>):
+            Tag und Beutel liegen schon bereit, der Tag wird neu beschrieben.
+          </p>
+        </template>
+        <template x-if="suggestion && suggestion.warning">
+          <p class="mt-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300" x-text="suggestion.warning"></p>
+        </template>
+        <p class="mt-2 text-xs text-muted" x-show="!(suggestion && suggestion.empty_reel && number === suggestion.number)">Diese Nummer auf Tag und Beutel schreiben.</p>
 
         <label class="mt-4 flex items-center justify-between gap-3 rounded-xl border border-line bg-card2 px-4 py-3">
           <span><span class="font-semibold">Noch verpackt</span><span class="block text-xs text-muted">Tag kommt mit in den Karton</span></span>
@@ -51,6 +68,12 @@
               </div>
             </div>
             <button type="button" class="btn btn-danger mt-4 w-full" @click="save(false, true)">Alte Spule archivieren und Nummer übernehmen</button>
+          </div>
+        </template>
+        <template x-if="reelConflict">
+          <div class="mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4">
+            <p class="font-semibold text-amber-600 dark:text-amber-300" x-text="reelConflict.detail"></p>
+            <button type="button" class="btn btn-danger mt-4 w-full" @click="save(false, false, true)">Leerspule auflösen &amp; Nummer übernehmen</button>
           </div>
         </template>
 
