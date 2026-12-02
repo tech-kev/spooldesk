@@ -599,7 +599,24 @@ function labelPage() {
 
 function importPage() {
   return {
-    files: [], text: "", busy: false, step: "input", proposals: [], currency: null, notes: null, created: [], committing: false,
+    files: [], text: "", busy: false, step: "input", proposals: [], currency: null, notes: null, orderDiscount: null,
+    created: [], committing: false,
+    init() {
+      // Strg+V: Screenshots/Bilder (und PDFs aus dem Dateimanager) aus der Zwischenablage übernehmen
+      window.addEventListener("paste", (ev) => {
+        if (this.step !== "input" || this.busy) return;
+        const items = Array.from((ev.clipboardData && ev.clipboardData.items) || []);
+        const files = items.filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean)
+          .filter((f) => f.type.startsWith("image/") || f.type === "application/pdf");
+        if (!files.length) return; // reiner Text → normales Einfügen (z. B. ins Textfeld)
+        ev.preventDefault();
+        const stamp = new Date().toLocaleTimeString("de-DE").replace(/:/g, "-");
+        const named = files.map((f, i) => (f.name && f.name !== "image.png") ? f
+          : new File([f], `screenshot-${stamp}${files.length > 1 ? "-" + (i + 1) : ""}.${(f.type.split("/")[1] || "png").replace("jpeg", "jpg")}`, { type: f.type }));
+        this.addFiles(named);
+        toast(named.length > 1 ? `${named.length} Bilder eingefügt` : "Screenshot eingefügt", "success");
+      });
+    },
     addFiles(list) {
       for (const f of list) {
         if (this.files.length >= 10) { toast("Maximal 10 Dateien", "warn"); break; }
@@ -616,7 +633,7 @@ function importPage() {
       try {
         const r = await api("POST", "/api/import/analyze", fd);
         this.proposals = r.proposals.map((p) => this.decorate(p));
-        this.currency = r.currency; this.notes = r.notes;
+        this.currency = r.currency; this.notes = r.notes; this.orderDiscount = r.order_discount;
         this.step = "review";
         if (!this.proposals.length) toast("Keine Filament-Positionen erkannt", "warn");
       } catch (e) { toast(e.message, "error"); } finally { this.busy = false; }

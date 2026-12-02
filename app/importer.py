@@ -33,10 +33,15 @@ Regeln:
 "Charcoal"). Keinen Farbcode erfinden.
 - quantity: Anzahl Spulen/Refills dieser Position (ganze Zahl ≥ 1).
 - weight_g: Nettogewicht Filament pro Spule in Gramm (z. B. 1000), sonst null.
-- price: Preis pro Stück in der Dokumentwährung (brutto, nach Rabatt falls erkennbar), sonst null.
+- unit_price: Einzelpreis pro Stück, wie im Dokument angegeben (brutto), sonst null. NICHT den Zeilenbetrag.
+- line_total: Gesamtbetrag dieser Position (Menge × Einzelpreis, nach einem Rabatt, der genau dieser Zeile
+  zugeordnet ist), brutto, sonst null.
+- price: leer lassen (null) – wird aus unit_price/line_total berechnet.
 - article_number: Artikelnummer/SKU falls vorhanden, sonst null.
 - is_refill: true, wenn "Refill"/ohne Spule.
 - Farbwerte (Hex) NIEMALS schätzen oder ausgeben.
+- order_discount: Summe aller Rabatte/Gutscheine der Bestellung, die KEINER einzelnen Position zugeordnet sind,
+  als positiver Betrag (brutto); sonst null. Versandkosten zählen nicht dazu.
 Antworte ausschließlich mit JSON nach dem Schema."""
 
 ITEM_SCHEMA = {
@@ -48,12 +53,14 @@ ITEM_SCHEMA = {
         "color_name": {"type": "string"},
         "quantity": {"type": "integer"},
         "weight_g": {"type": ["number", "null"]},
+        "unit_price": {"type": ["number", "null"]},
+        "line_total": {"type": ["number", "null"]},
         "price": {"type": ["number", "null"]},
         "article_number": {"type": ["string", "null"]},
         "is_refill": {"type": ["boolean", "null"]},
     },
-    "required": ["vendor", "material", "product_line", "color_name", "quantity", "weight_g", "price",
-                 "article_number", "is_refill"],
+    "required": ["vendor", "material", "product_line", "color_name", "quantity", "weight_g", "unit_price",
+                 "line_total", "price", "article_number", "is_refill"],
     "additionalProperties": False,
 }
 RESPONSE_SCHEMA = {
@@ -61,9 +68,10 @@ RESPONSE_SCHEMA = {
     "properties": {
         "items": {"type": "array", "items": ITEM_SCHEMA},
         "currency": {"type": ["string", "null"]},
+        "order_discount": {"type": ["number", "null"]},
         "notes": {"type": ["string", "null"]},
     },
-    "required": ["items", "currency", "notes"],
+    "required": ["items", "currency", "order_discount", "notes"],
     "additionalProperties": False,
 }
 
@@ -75,7 +83,10 @@ class ImportItem(BaseModel):
     color_name: str = Field(min_length=1, max_length=128)
     quantity: int = Field(ge=1, le=200)
     weight_g: float | None = Field(default=None, gt=0, le=20000)
-    price: float | None = Field(default=None, ge=0)
+    unit_price: float | None = Field(default=None, ge=0)
+    line_total: float | None = Field(default=None, ge=0)
+    price: float | None = Field(default=None, ge=0)  # Preis pro Spule (berechnet, in der UI editierbar)
+    price_note: str | None = None
     article_number: str | None = None
     is_refill: bool | None = None
 
@@ -93,7 +104,52 @@ class ImportItem(BaseModel):
 class ImportResult(BaseModel):
     items: list[ImportItem]
     currency: str | None = None
+    order_discount: float | None = Field(default=None, ge=0)
     notes: str | None = None
+
+
+def compute_unit_prices(result: ImportResult) -> ImportResult:
+    """Berechnet den Preis pro Spule je Position.
+
+    - Zeilenbetrag ÷ Menge hat Vorrang (enthält Zeilenrabatte); ohne Zeilenbetrag gilt der Einzelpreis.
+    - Hat die KI den Zeilenbetrag als Einzelpreis eingetragen (Einzelpreis == Zeilenbetrag bei Menge > 1),
+      wird durch die Menge geteilt.
+    - Ein Bestellrabatt ohne Zeilenbezug wird anteilig nach Positionswert auf alle Positionen verteilt.
+    """
+    totals: list[float | None] = []
+    for item in result.items:
+        qty = item.quantity
+        unit, line = item.unit_price, item.line_total
+        note = None
+        if line is not None and line > 0:
+            total = line
+            if unit is not None and qty > 1 and abs(unit - line) < 0.01:
+                note = f"Zeilenbetrag {line:.2f} ÷ {qty}"
+            elif unit is not None and abs(unit * qty - line) > max(0.02, 0.005 * line):
+                note = f"Zeilenbetrag {line:.2f} ÷ {qty} (Einzelpreis {unit:.2f} abweichend, z. B. Rabatt)"
+        elif unit is not None:
+            total = unit * qty
+        elif item.price is not None:  # Fallback: alte Antwortform "price" = Stückpreis
+            total = item.price * qty
+        else:
+            total = None
+        totals.append(total)
+        item.price_note = note
+
+    known = sum(t for t in totals if t)
+    discount = result.order_discount or 0.0
+    if discount and known > 0:
+        discount = min(discount, known)
+    for item, total in zip(result.items, totals):
+        if total is None:
+            item.price = None
+            continue
+        share = discount * total / known if discount and known > 0 else 0.0
+        item.price = round(max(total - share, 0.0) / item.quantity, 2)
+        if share:
+            extra = f"Bestellrabatt anteilig −{share:.2f}"
+            item.price_note = f"{item.price_note} · {extra}" if item.price_note else extra
+    return result
 
 
 class ImportError_(Exception):
@@ -177,7 +233,7 @@ async def analyze(*, api_key: str, model: str, files: list[tuple[str, str, bytes
             except (KeyError, IndexError, TypeError):
                 content = ""
             try:
-                result = ImportResult.model_validate(_extract_json(content))
+                result = compute_unit_prices(ImportResult.model_validate(_extract_json(content)))
                 if not result.items:
                     log.info("KI-Import: keine Positionen erkannt")
                 return result

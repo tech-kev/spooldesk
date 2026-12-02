@@ -22,6 +22,7 @@
           <span class="text-accent">{{ icon("upload", "size-10") }}</span>
           <span class="font-semibold">Dateien wählen oder hierher ziehen</span>
           <span class="text-xs text-muted">Bilder (JPG, PNG, WEBP) und PDF · max. 10 Dateien à 20 MB</span>
+          <span class="hidden rounded-lg bg-card2 px-2 py-1 text-xs font-medium text-muted sm:inline-block">Screenshot? Einfach <kbd class="font-bold text-fg">Strg</kbd> + <kbd class="font-bold text-fg">V</kbd></span>
           <input type="file" class="sr-only" multiple accept="image/*,application/pdf" @change="addFiles($event.target.files); $event.target.value = ''">
         </label>
         <label class="btn btn-secondary mt-3 w-full cursor-pointer">
@@ -64,6 +65,9 @@
         <button type="button" class="btn btn-ghost btn-sm" @click="step = 'input'">Zurück</button>
       </div>
       <p class="text-sm text-muted" x-show="notes" x-text="notes"></p>
+      <p class="rounded-xl bg-card2 px-3 py-2 text-sm" x-show="orderDiscount">
+        Bestellrabatt <b x-text="fmtPrice(orderDiscount)"></b> wurde anteilig auf die Positionen verteilt.
+      </p>
 
       <template x-for="(p, idx) in proposals" :key="idx">
         <article class="card overflow-hidden" :class="!p.include && 'opacity-50'">
@@ -84,7 +88,11 @@
               <div><label class="label">Farbname</label><input class="input" x-model="p.item.color_name" @input="p.dirty = true"></div>
               <div><label class="label">Menge</label><input class="input" type="number" min="1" inputmode="numeric" x-model.number="p.item.quantity"></div>
               <div><label class="label">Gewicht (g)</label><input class="input" type="number" min="1" inputmode="numeric" x-model.number="p.item.weight_g" @input="p.dirty = true"></div>
-              <div><label class="label">Preis / Stück</label><input class="input" type="number" step="0.01" min="0" inputmode="decimal" x-model="p.item.price"></div>
+              <div><label class="label">Preis / Spule</label><input class="input" type="number" step="0.01" min="0" inputmode="decimal" x-model="p.item.price">
+                <p class="mt-1 text-xs text-muted" x-show="p.item.price !== null && p.item.price !== '' && p.item.quantity > 1"
+                   x-text="p.item.quantity + ' × ' + fmtPrice(p.item.price) + ' = ' + fmtPrice(Math.round(p.item.quantity * p.item.price * 100) / 100)"></p>
+                <p class="mt-1 text-xs text-amber-600 dark:text-amber-400" x-show="p.item.price_note" x-text="p.item.price_note"></p>
+              </div>
               <div><label class="label">Artikelnummer</label><input class="input" x-model="p.item.article_number" @input="p.dirty = true"></div>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" x-show="p.dirty" @click="rematch(p)">{{ icon("refresh", "size-4") }}Neu zuordnen</button>

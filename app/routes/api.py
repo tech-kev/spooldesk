@@ -381,7 +381,8 @@ async def import_analyze(request: Request, files: list[UploadFile] = File(defaul
         raise HTTPException(400, str(exc)) from exc
     except SpoolmanError as exc:
         raise spoolman_error(exc) from exc
-    return {"proposals": proposals, "currency": result.currency, "notes": result.notes}
+    return {"proposals": proposals, "currency": result.currency, "notes": result.notes,
+            "order_discount": result.order_discount}
 
 
 @router.post("/import/match")

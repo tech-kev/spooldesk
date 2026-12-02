@@ -367,3 +367,40 @@ async def test_inventory_archive_now_requires_confirm(app_env):
     assert (await http.post(f"/api/inventory/items/{s['id']}/archive-now", json={})).status_code == 400
     r = await http.post(f"/api/inventory/items/{s['id']}/archive-now", json={"confirm": True})
     assert r.json()["item"]["state"] == "archived" and fake.spools[s["id"]]["archived"] is True
+
+
+def _result(items, discount=None):
+    return importer.ImportResult.model_validate({"items": items, "currency": "EUR", "order_discount": discount})
+
+
+def _it(qty, unit=None, line=None, price=None):
+    return {"vendor": "Bambu Lab", "material": "PLA", "product_line": "Basic", "color_name": "Jade White",
+            "quantity": qty, "weight_g": 1000, "unit_price": unit, "line_total": line, "price": price}
+
+
+def test_unit_price_from_line_total_and_unit():
+    r = importer.compute_unit_prices(_result([_it(3, unit=13.74, line=41.22)]))
+    assert r.items[0].price == 13.74 and r.items[0].price_note is None
+    r = importer.compute_unit_prices(_result([_it(3, unit=13.74)]))
+    assert r.items[0].price == 13.74
+
+
+def test_line_total_mistaken_as_unit_price_is_divided():
+    r = importer.compute_unit_prices(_result([_it(3, unit=41.22, line=41.22)]))
+    assert r.items[0].price == 13.74 and "÷ 3" in r.items[0].price_note
+
+
+def test_line_discount_wins_over_unit_price():
+    r = importer.compute_unit_prices(_result([_it(4, unit=15.99, line=54.37)]))  # 15 % Zeilenrabatt
+    assert r.items[0].price == 13.59 and "abweichend" in r.items[0].price_note
+
+
+def test_order_discount_distributed_proportionally():
+    r = importer.compute_unit_prices(_result([_it(2, unit=10.0, line=20.0), _it(1, unit=20.0, line=20.0)], discount=4.0))
+    assert [i.price for i in r.items] == [9.0, 18.0]  # je 2 € Anteil
+    assert all("Bestellrabatt" in i.price_note for i in r.items)
+
+
+def test_missing_prices_stay_empty_and_legacy_price_field():
+    r = importer.compute_unit_prices(_result([_it(2), _it(2, price=12.5)]))
+    assert r.items[0].price is None and r.items[1].price == 12.5

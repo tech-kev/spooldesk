@@ -27,7 +27,7 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
   → *Speichern & Tag schreiben* oder *Nur Nummer speichern* (geht auch ohne Waage). Danach geht es automatisch mit der
   nächsten Spule weiter (Serienmodus). Ist die Nummer schon belegt, zeigt SpoolDesk die Spule an und bietet
   *alte Spule archivieren und Nummer übernehmen* an – nur nach Bestätigung.
-- **Import (KI):** Fotos (Etikett/Karton), Screenshots, PDF-Rechnungen oder Freitext → OpenRouter → bearbeitbare
+- **Import (KI):** Fotos (Etikett/Karton), Screenshots (auch per **Strg+V** einfügbar), PDF-Rechnungen oder Freitext → OpenRouter → bearbeitbare
   Vorschlagsliste (Hersteller, Material, Produktlinie, Farbname, Menge, Gewicht, Preis, Artikelnummer). Zuordnung je
   Position: 1. vorhandenes Filament in Spoolman, 2. SpoolmanDB, 3. neu anlegen. Erst nach Bestätigung werden Spulen
   angelegt (Menge *n* → *n* Spulen, Zustand *Unbeschriftet*), danach *Fertig* oder *Jetzt beschriften*.
@@ -236,7 +236,11 @@ Persistente Daten: `data/` (SQLite: Einstellungen, Sessions, Verlauf, letzter Sp
 - **KI-Import:** OpenRouter mit `response_format: json_schema` (strict), Antwort mit Pydantic validiert, bei ungültiger
   Antwort genau ein zweiter Versuch mit Fehlermeldung. Farb-Hex kommt nie aus dem Foto, sondern aus Spoolman bzw.
   SpoolmanDB; neue Filamente ohne DB-Treffer bleiben ohne Farbe. Gibt es eine Produktlinie (Matte, Silk+, HF …), zählt
-  der reine Farbname nur abgewertet, damit „Silk+ Gold“ nicht beim Basic-„Gold“ landet. SpoolmanDB-Treffer, die in
+  der reine Farbname nur abgewertet, damit „Silk+ Gold“ nicht beim Basic-„Gold“ landet. **Preis pro Spule:** Die KI liefert
+  Einzelpreis, Zeilenbetrag und einen Bestellrabatt ohne Zeilenbezug; SpoolDesk rechnet selbst: Zeilenbetrag ÷ Menge
+  hat Vorrang (enthält Zeilenrabatte), ein als Einzelpreis eingetragener Zeilenbetrag wird erkannt und geteilt, ein
+  Bestellrabatt (z. B. Gutschein) wird anteilig nach Positionswert verteilt. Die UI zeigt „3 × 12,37 € = 37,11 €“ und
+  wie der Preis zustande kam. SpoolmanDB-Treffer, die in
   Spoolman schon als Filament existieren (`external_id`), werden wiederverwendet – keine Duplikate, auch nicht innerhalb
   eines Imports. Beim Anlegen eines Filaments aus SpoolmanDB wird das Leergewicht vom Hersteller (Vendor) übernommen,
   sonst aus der DB; an der Spule selbst wird kein Leergewicht gesetzt (Spoolman erbt es vom Filament).
