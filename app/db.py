@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS telegram_prompt (
     chat_id    TEXT NOT NULL,
     message_id INTEGER,
     weight     REAL,                      -- Restgewicht bei der Messung
+    text       TEXT,                      -- gesendeter Fragetext (für editMessageText)
     created    REAL NOT NULL,
     status     TEXT NOT NULL DEFAULT 'open',  -- open | done | expired | replaced
     result     TEXT,                      -- keep_reel | gone | not_empty | skipped:<grund>

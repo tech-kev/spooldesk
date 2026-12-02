@@ -7,9 +7,11 @@ from typing import Callable
 from . import config
 from .db import Database
 
-PLAIN_KEYS = ("spoolman_url", "scale_ip", "openrouter_model", "telegram_chat_id")
+PLAIN_KEYS = ("spoolman_url", "scale_ip", "openrouter_model", "telegram_chat_id", "telegram_enabled",
+              "empty_threshold_g")
 SECRET_KEYS = ("openrouter_api_key", "telegram_bot_token")
-INTERNAL_KEYS = ("password_hash",)
+INTERNAL_KEYS = ("password_hash", "telegram_offset", "leerspule_filament_id")
+DEFAULT_EMPTY_THRESHOLD_G = 10.0
 
 
 def normalize_url(url: str) -> str:
@@ -57,6 +59,21 @@ class Settings:
         return self._values.get("openrouter_model") or config.DEFAULT_OPENROUTER_MODEL
 
     @property
+    def telegram_enabled(self) -> bool:
+        return self._values.get("telegram_enabled") == "1"
+
+    @property
+    def telegram_chat_id(self) -> str:
+        return (self._values.get("telegram_chat_id") or "").strip()
+
+    @property
+    def empty_threshold_g(self) -> float:
+        try:
+            return max(0.0, float(self._values.get("empty_threshold_g", DEFAULT_EMPTY_THRESHOLD_G)))
+        except ValueError:
+            return DEFAULT_EMPTY_THRESHOLD_G
+
+    @property
     def password_hash(self) -> str:
         return self._values.get("password_hash", "")
 
@@ -93,5 +110,7 @@ class Settings:
             "openrouter_model": self.openrouter_model,
             "openrouter_model_default": config.DEFAULT_OPENROUTER_MODEL,
             "telegram_chat_id": self.get("telegram_chat_id"),
+            "telegram_enabled": self.telegram_enabled,
+            "empty_threshold_g": self.empty_threshold_g,
             "secrets": {key: bool(self._values.get(key)) for key in SECRET_KEYS},
         }

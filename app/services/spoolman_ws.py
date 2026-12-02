@@ -47,14 +47,28 @@ class SpoolmanWatcher:
         self._stopping = False
         self._waiters: list[tuple[int, Callable[[dict], bool], asyncio.Future]] = []
         self._listeners: list[Callable] = []
-        # Gewichtsänderungen mit Quelle "Andere", die evtl. gleich noch der Waage zugeordnet werden
-        self._unclaimed: dict[int, tuple[float, int]] = {}
+        self._measurement_listeners: list[Callable] = []
+        # Gewichtsänderungen mit Quelle "Andere", die evtl. gleich noch der Waage zugeordnet werden:
+        # spool_id → (Zeitpunkt, Verlaufs-ID, vorher, nachher)
+        self._unclaimed: dict[int, tuple[float, int, dict | None, dict | None]] = {}
         self._clock = time.monotonic
 
     def add_listener(self, callback: Callable) -> None:
         """callback(etype, spool_id, before, after, source) – async; wird für jedes Spool-Event aufgerufen,
         nachdem die Quelle bestimmt wurde (determine() wird nicht erneut aufgerufen)."""
         self._listeners.append(callback)
+
+    def add_measurement_listener(self, callback: Callable) -> None:
+        """callback(spool_id, before, after) – async; genau einmal je Waagen-Messung (geändertes Restgewicht mit
+        Quelle "Waage"). Auch Messungen, die erst nachträglich per claim_for_scale der Waage zugeordnet werden."""
+        self._measurement_listeners.append(callback)
+
+    async def _notify_measurement(self, spool_id: int, before: dict | None, after: dict | None) -> None:
+        for callback in list(self._measurement_listeners):
+            try:
+                await callback(spool_id, before, after)
+            except Exception:  # noqa: BLE001
+                log.exception("Listener für Waagen-Messungen fehlgeschlagen")
 
     async def _notify_listeners(self, etype: str, spool_id: int, before: dict | None, after: dict | None,
                                 source: str) -> None:
@@ -220,12 +234,17 @@ class SpoolmanWatcher:
             return
         source = self.tracker.determine(spool_id, diff, added=etype == "added")
         entry = await self._record(spool_id, etype, before, after, diff, source=source)
-        if source == logic.SOURCE_OTHER and etype == "updated" and "remaining_weight" in diff["fields"]:
-            self._unclaimed[spool_id] = (self._clock(), entry["id"])
+        weight_changed = etype == "updated" and "remaining_weight" in diff["fields"]
+        if source == logic.SOURCE_OTHER and weight_changed:
+            self._unclaimed[spool_id] = (self._clock(), entry["id"], before, after)
+        elif weight_changed:
+            self._unclaimed.pop(spool_id, None)
         self._update_snapshot(spool_id, after)
         await self.db.save_snapshot(spool_id, after)
         self._notify_waiters(spool_id, spool)
         await self._notify_listeners(etype, spool_id, before, after, source)
+        if source == logic.SOURCE_SCALE and weight_changed:
+            await self._notify_measurement(spool_id, before, after)
         self.bus.publish("spool_changed", {"id": spool_id, "type": etype})
 
     def _update_snapshot(self, spool_id: int, spool: dict | None) -> None:
@@ -253,6 +272,7 @@ class SpoolmanWatcher:
         await self.db.execute("UPDATE history SET source = ? WHERE id = ? AND source = ?",
                               (logic.SOURCE_SCALE, pending[1], logic.SOURCE_OTHER))
         self.bus.publish("history_source", {"id": pending[1], "source": logic.SOURCE_SCALE})
+        await self._notify_measurement(int(spool_id), pending[2], pending[3])
         return True
 
     # --- Warten auf bestimmte Änderungen (Schreib-Flow) -------------------------

@@ -56,7 +56,7 @@ def _summaries(ctx, spools: list[dict]) -> tuple[list[dict], dict[int, dict]]:
 @router.get("/status")
 async def status(request: Request):
     ctx = ctx_of(request)
-    return {"scale": ctx.scale.status(), "spoolman": ctx.watcher.status()}
+    return {"scale": ctx.scale.status(), "spoolman": ctx.watcher.status(), "telegram": ctx.telegram.status()}
 
 
 @router.get("/events")
@@ -69,6 +69,7 @@ async def events(request: Request):
             yield "retry: 3000\n\n"
             yield f"event: scale_status\ndata: {json.dumps(ctx.scale.status(), default=str)}\n\n"
             yield f"event: spoolman_status\ndata: {json.dumps(ctx.watcher.status(), default=str)}\n\n"
+            yield f"event: telegram_status\ndata: {json.dumps(ctx.telegram.status(), default=str)}\n\n"
             while True:
                 if await request.is_disconnected():
                     break
@@ -351,6 +352,14 @@ async def spoolman_test(request: Request, body: TestBody):
     return {"ok": True, "version": version, "warning": warning}
 
 
+@router.post("/telegram/test")
+async def telegram_test(request: Request):
+    """Testnachricht an die gespeicherte Chat-ID (Token und Chat-ID vorher speichern)."""
+    ctx = ctx_of(request)
+    result = await ctx.telegram.send_test()
+    return {**result, "status": ctx.telegram.status()}
+
+
 @router.post("/spoolman/reconnect")
 async def spoolman_reconnect(request: Request):
     ctx = ctx_of(request)
@@ -376,12 +385,18 @@ class SettingsBody(BaseModel):
     scale_ip: str | None = None
     openrouter_model: str | None = None
     telegram_chat_id: str | None = None
+    telegram_enabled: bool | None = None
+    empty_threshold_g: float | None = Field(default=None, ge=0, le=10000)
 
 
 @router.put("/settings")
 async def put_settings(request: Request, body: SettingsBody):
     ctx = ctx_of(request)
     values = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "telegram_enabled" in values:
+        values["telegram_enabled"] = "1" if values["telegram_enabled"] else "0"
+    if "empty_threshold_g" in values:
+        values["empty_threshold_g"] = f"{values['empty_threshold_g']:g}"
     await ctx.settings.update(values)
     return ctx.settings.public_view()
 
