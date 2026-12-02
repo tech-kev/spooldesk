@@ -69,7 +69,8 @@ async def test_all_pages_and_api_protected(app_env):
     for path in ("/", "/spulen", "/beschriften", "/import", "/verlauf", "/einstellungen"):
         r = await http.get(path)
         assert r.status_code == 303 and r.headers["location"] == "/login", path
-    for path in ("/api/spools", "/api/settings", "/api/history", "/api/events"):
+    assert (await http.get("/inventur")).status_code == 303
+    for path in ("/api/spools", "/api/settings", "/api/history", "/api/events", "/api/inventory"):
         assert (await http.get(path)).status_code == 401, path
     assert (await http.get("/healthz")).status_code == 200
     assert (await http.get("/static/favicon.svg")).status_code == 200
@@ -78,7 +79,7 @@ async def test_all_pages_and_api_protected(app_env):
 async def test_pages_render(app_env):
     http, _, _ = app_env
     await setup_login(http)
-    for path in ("/", "/spulen", "/beschriften", "/import", "/verlauf", "/einstellungen"):
+    for path in ("/", "/spulen", "/beschriften", "/import", "/verlauf", "/einstellungen", "/inventur"):
         r = await http.get(path)
         assert r.status_code == 200 and "SpoolDesk" in r.text, path
 
@@ -324,3 +325,35 @@ async def test_missing_spool_returns_404(app_env):
     await setup_login(http)
     r = await http.get("/api/spools/999")
     assert r.status_code == 404
+
+
+async def test_inventory_api_flow(app_env):
+    http, fake, ctx = app_env
+    await setup_login(http)
+    a = fake.add_spool(location="1", extra={"nfc_id": json.dumps("4:a")})
+    b = fake.add_spool(location="2", extra={"nfc_id": json.dumps("4:b")})
+    state = (await http.get("/api/inventory")).json()
+    assert state["active"] is None and state["last_report"] is None
+    r = await http.post("/api/inventory/start")
+    assert r.status_code == 200 and len(r.json()["items"]) == 2
+    assert (await http.post("/api/inventory/start")).status_code == 409
+    found = (await http.get("/api/inventory/lookup?number=2")).json()["items"]
+    assert [i["spool_id"] for i in found] == [b["id"]]
+    assert (await http.post(f"/api/inventory/items/{b['id']}/confirm")).json()["item"]["state"] == "confirmed"
+    assert (await http.post("/api/inventory/phase", json={"phase": "evaluate"})).json()["active"]["phase"] == "evaluate"
+    p = (await http.post("/api/inventory/params", json={"bag_weight": 12, "threshold": 25})).json()
+    assert p == {"bag_weight": 12.0, "threshold": 25.0}
+    assert ctx.settings.get("inventory_bag_weight") == "12.0"
+    ev = (await http.get("/api/inventory/evaluation")).json()
+    assert [m["spool_id"] for m in ev["missing"]] == [a["id"]] and ev["archive_count"] == 1
+    await http.post(f"/api/inventory/items/{a['id']}/archive", json={"archive": False})
+    assert (await http.post("/api/inventory/apply", json={})).status_code == 400
+    r = await http.post("/api/inventory/apply", json={"confirm": True})
+    assert r.json()["ok"] and fake.spools[a["id"]]["archived"] is False
+    state = (await http.get("/api/inventory")).json()
+    assert state["active"] is None and "Inventur #" in state["last_report"]["report"]
+    # Neue Inventur mit Vorschlag aus den Settings, dann abbrechen
+    r = await http.post("/api/inventory/start")
+    assert r.json()["params"]["bag_weight"] == 12.0
+    assert (await http.post("/api/inventory/abort", json={"reset": True})).status_code == 400
+    assert (await http.post("/api/inventory/abort", json={"confirm": True, "reset": False})).json()["ok"]

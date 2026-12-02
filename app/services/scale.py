@@ -94,6 +94,18 @@ class ScaleService:
         self._task: asyncio.Task | None = None
         self._stopping = False
         self._last_message = 0.0
+        self._tag_listeners: list[Callable] = []
+
+    def add_tag_listener(self, callback: Callable) -> None:
+        """callback(tag) – async; tag wie self.tag (state spool/unknown/empty/location)."""
+        self._tag_listeners.append(callback)
+
+    async def _notify_tag(self) -> None:
+        for callback in list(self._tag_listeners):
+            try:
+                await callback(dict(self.tag))
+            except Exception:  # noqa: BLE001
+                log.exception("Tag-Listener fehlgeschlagen")
 
     # --- Lebenszyklus --------------------------------------------------------
     async def start(self) -> None:
@@ -277,6 +289,7 @@ class ScaleService:
             self.tag = {"state": "empty", "message": "Leerer oder unlesbarer Tag", "ts": time.time()}
             self._publish_status()
             await self._history("tag_read", "Leerer oder unlesbarer Tag gelesen")
+            await self._notify_tag()
             return
         if not payload:
             if self.tag.get("state") != "none":
@@ -291,6 +304,7 @@ class ScaleService:
             self._publish_status()
             number, label = self._spool_meta(spool_id)
             await self._history("tag_read", "Tag gelesen", spool_id=spool_id, number=number, label=label)
+            await self._notify_tag()
         elif payload.get("location"):
             self.tag = {"state": "location", "payload": payload, "ts": time.time()}
             self._publish_status()
@@ -298,6 +312,7 @@ class ScaleService:
             self.tag = {"state": "unknown", "payload": payload, "ts": time.time()}
             self._publish_status()
             await self._history("tag_read", "Unbekannter Tag gelesen (keine Spoolman-ID)")
+            await self._notify_tag()
 
     def _spool_meta(self, spool_id: int) -> tuple[str | None, str | None]:
         if self.watcher is not None:

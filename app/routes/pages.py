@@ -15,7 +15,7 @@ templates = Jinja2Templates(directory=config.TEMPLATES_DIR)
 
 def _asset_version() -> str:
     mtimes = []
-    for rel in ("css/app.css", "js/app.js"):
+    for rel in ("css/app.css", "js/app.js", "js/inventory.js"):
         try:
             mtimes.append(int((config.STATIC_DIR / rel).stat().st_mtime))
         except OSError:
@@ -116,6 +116,11 @@ async def import_page(request: Request):
 @router.get("/verlauf", response_class=HTMLResponse)
 async def history_page(request: Request):
     return render(request, "history.html", "verlauf", "Verlauf")
+
+
+@router.get("/inventur", response_class=HTMLResponse)
+async def inventory_page(request: Request):
+    return render(request, "inventory.html", "inventur", "Inventur")
 
 
 @router.get("/einstellungen", response_class=HTMLResponse)

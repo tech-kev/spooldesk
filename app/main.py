@@ -15,6 +15,7 @@ from . import auth, config, logic
 from .db import Database
 from .events import EventBus
 from .logging_setup import setup_logging
+from .services.inventory import InventoryService
 from .services.scale import ScaleService
 from .services.spoolman_ws import SpoolmanWatcher
 from .settings import Settings
@@ -34,6 +35,7 @@ class Context:
     spoolman: SpoolmanClient
     watcher: SpoolmanWatcher
     scale: ScaleService
+    inventory: InventoryService
 
 
 async def build_context(db_path=None, *, start_services: bool = True, **overrides) -> Context:
@@ -57,7 +59,11 @@ async def build_context(db_path=None, *, start_services: bool = True, **override
             scale.restart()
 
     settings.on_change(on_settings_change)
-    ctx = Context(db, settings, bus, tracker, spoolman, watcher, scale)
+    inventory = InventoryService(db, settings, bus, spoolman, watcher)
+    await inventory.load()
+    watcher.add_listener(inventory.on_spool_event)
+    scale.add_tag_listener(inventory.on_tag)
+    ctx = Context(db, settings, bus, tracker, spoolman, watcher, scale, inventory)
     if start_services:
         await watcher.start()
         await scale.start()
@@ -119,10 +125,11 @@ def create_app(ctx_factory=None) -> FastAPI:
         response.headers.setdefault("X-Frame-Options", "DENY")
         return response
 
-    from .routes import api, pages
+    from .routes import api, inventory_api, pages
 
     app.include_router(pages.router)
     app.include_router(api.router)
+    app.include_router(inventory_api.router)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz():

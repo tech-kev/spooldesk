@@ -34,6 +34,8 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
 - **Verlauf:** jede Änderung an Spulen (Restgewicht, Nummer, verpackt, archiviert, NFC-ID) mit Vorher → Nachher und
   heuristischer Quelle, dazu Waagen-Ereignisse (Tag gelesen, Tag geschrieben ok/fehlgeschlagen, Verbindung weg/da) und
   Spoolman-Verbindung weg/da. Filter nach Nummer, Spool-ID, Quelle, Art und Zeitraum.
+- **Inventur** (Mehr → Inventur): alle Spulen wiegen bzw. bestätigen, danach auswerten (Beutelgewicht abziehen,
+  Abweichungen prüfen) und erst dann gesammelt in Spoolman übernehmen – siehe [Inventur](#inventur).
 - **Einstellungen:** Spoolman-URL und Waagen-IP mit Test-Button, OpenRouter-API-Key und Modell, Telegram-Bot-Token und
   Chat-ID (nur gespeichert, noch ohne Funktion), Passwort ändern, Verlauf löschen, Übernahme von Alt-Daten.
 - **Live:** Status von Waage und Spoolman auf jeder Seite (Server-Sent Events). Beide Verbindungen verbinden sich
@@ -67,6 +69,67 @@ Den Spulenzustand speichert ausschließlich Spoolman – SpoolDesk hat keine eig
   (verpackte Spulen zählen als belegt). Ohne Lücke ergibt das automatisch „höchste Nummer + 1“.
 - **Archivieren** setzt `archived=true` und leert `extra.nfc_id`, damit Beutel und Tag sauber wiederverwendet werden
   können. Die Nummer ist danach frei.
+
+## Inventur
+
+Eigenständiger Modus unter **Mehr → Inventur** (`/inventur`). Ablauf: **1. Erfassen → 2. Auswerten → 3. Übernehmen.**
+Während des Erfassens korrigiert SpoolDesk nichts – alle Korrekturen passieren gesammelt beim Übernehmen.
+Es gibt höchstens eine aktive Inventur; sie übersteht Neuladen, Handy-Standby und Neustarts und wird beim Öffnen von
+`/inventur` fortgesetzt.
+
+| Erfassen | Auswerten |
+|---|---|
+| ![Inventur erfassen](screenshots/10-inventur-erfassen.png) | ![Inventur auswerten](screenshots/11-inventur-auswerten.png) |
+
+**1. Erfassen.** Beim Start wird der Stand aller nicht archivierten Spulen eingefroren (Startgewicht, Verbrauch,
+Restgewicht, Leergewicht, `first_used`/`last_used`, Nummer, verpackt). Dann jede Spule auf die Waage legen. Die große
+Statuskarte zeigt, was passiert:
+
+| Farbe | Bedeutung |
+|---|---|
+| grau | warte auf Spule |
+| gelb | Tag gelesen, wiegt – liegen lassen |
+| grün | Messung angekommen – runternehmen (Ton + Vibration) |
+| orange | Tag gelesen, aber nach 15 s keine Messung – nochmal auflegen |
+| rot | leerer/unbekannter Tag oder Tag einer archivierten/nicht existierenden Spule (anderer Ton, wird gesammelt) |
+| blau | Spule schon erfasst – eine neue Messung überschreibt die alte |
+
+Spulen ohne Messung lassen sich manuell bestätigen (Ziffernfeld „Nummer eintippen“ oder „Ohne Nummer“). Die letzten drei
+Erfassungen haben „Rückgängig“. Ton/Vibration sind abschaltbar; der Bildschirm wird per Wake Lock wach gehalten (nur
+unter HTTPS möglich – sonst gibt es einen einmaligen Hinweis, die Bildschirmsperre am Handy hochzusetzen).
+
+**2. Auswerten.** Beutelgewicht (Vorschlag: letzter Wert) und Schwelle (Default 20 g) eingeben; alles rechnet live neu.
+Je gewogener Spule: *Messung − Beutel* (Default), *Messung ohne Abzug* oder *Wert vor Inventur* (Default für verpackte
+Spulen – dort wurde der Karton gewogen). Markiert werden „schwerer als Startgewicht“ und „seit Messung anderweitig
+geändert“. Darunter: nur bestätigte Spulen, Probleme (unbekannte Tags, gefundene archivierte Spulen) und fehlende Spulen
+(weder gewogen noch bestätigt) mit Checkbox „archivieren“ (Default an), dazu die Summe Restgewicht vorher/nachher.
+
+**3. Übernehmen.** Nach Bestätigung bekommt jede gewogene Spule per PATCH absolute Werte: `initial_weight`,
+`first_used`, `last_used` wie vor der Inventur und `used_weight` = Startgewicht − Ergebnis (bzw. der alte Verbrauch bei
+„Wert vor Inventur“). Ergebnisse werden auf 0 … Startgewicht begrenzt. Fehlende, angehakte Spulen werden archiviert
+(NFC-ID wird geleert). Bestätigte Spulen bleiben unverändert. Fehler werden je Spule gesammelt und lassen sich erneut
+versuchen. Am Ende entsteht ein kopierbarer Bericht, der auf `/inventur` einsehbar bleibt; jeder Schritt steht im Verlauf.
+
+**Abbrechen:** wahlweise gewogene Spulen auf den Stand vor der Inventur zurücksetzen (Default) oder ohne Änderungen
+verwerfen.
+
+### Warum das Beutelgewicht? – Verhalten von FilaMan und Spoolman
+
+- FilaMan 2.0.10 schickt nach dem Lesen des Tags und stabilem Gewicht **einmal pro Auflegen**
+  `PUT /api/v1/spool/{id}/measure` mit dem **Bruttogewicht**. Gewichte laufen nicht über den FilaMan-WebSocket – SpoolDesk
+  erkennt eine Messung am Spoolman-Event (Quelle „Waage“, Gewicht oder `last_used` geändert).
+- Spoolman 0.22.1 rechnet Restgewicht = Brutto − Leergewicht (Spule, sonst Filament). Ist Brutto > Startgewicht +
+  Leergewicht, setzt Spoolman das Startgewicht neu (`reset_initial_weight`, Verbrauch = 0). `measure` setzt außerdem
+  `last_used`/`first_used`.
+- Weil die Spulen im Minigrip-Beutel gewogen werden, ist jeder Messwert um das Beutelgewicht zu hoch – und Spoolman
+  hat diesen Wert schon gespeichert. Beim Übernehmen setzt SpoolDesk deshalb Startgewicht, Verbrauch und die
+  Datumsfelder absolut, sodass die Beutel-Messung und ein evtl. zurückgesetztes Startgewicht korrigiert werden.
+- Spoolman erlaubt `null` für `initial_weight`, `first_used` und `last_used` per PATCH (nullable), nicht aber für
+  `used_weight`. Da `used_weight` und `initial_weight` direkt gesetzt werden (kein `remaining_weight`), ist die
+  Reihenfolge im PATCH egal.
+
+Ohne Waage testen: `python tools/fake_filaman.py sim read <spool-id> --weight <brutto>` (Tag + Messung),
+`sim read <id>` (nur Tag → orange), `sim empty` / `sim unknown` (rot).
 
 ## Setup
 
@@ -180,6 +243,14 @@ Persistente Daten: `data/` (SQLite: Einstellungen, Sessions, Verlauf, letzter Sp
   sind damit in jedem Fall beschreibbar.
 - **Frontend:** Jinja2 + Alpine.js (lokal unter `app/static/vendor`) + Tailwind CSS v4, kompiliert mit der
   Standalone-CLI im Docker-Build. Kein Node zur Laufzeit, keine CDNs.
+- **Inventur als eigener Modus:** eigene Seite, eigene Tabellen (`inventory`, `inventory_item`, `inventory_event`),
+  Rechenlogik als reine Funktionen in `app/inventory.py`, Zustand im `InventoryService`. Eine Messung wird am
+  Spoolman-Event erkannt (Hook im Watcher, Quelle „Waage“); zusätzlich zu Gewichtsänderungen zählt eine Änderung von
+  `last_used`, damit auch ein erneutes Auflegen mit exakt gleichem Gewicht erkannt wird. Während Übernehmen/Abbrechen
+  ignoriert der Hook die eigenen PATCHes.
+- **SQLite mit `synchronous=NORMAL` (WAL):** Auf der Test-VM kostete jeder Commit mit `fsync` ~0,9 s – beim Übernehmen
+  einer Inventur mit vielen Spulen wären das Minuten gewesen. Im WAL-Modus ist NORMAL sicher gegen Korruption; bei einem
+  Stromausfall können höchstens die letzten Sekunden fehlen.
 - **Uvicorn mit `--timeout-graceful-shutdown 3`:** offene SSE-Verbindungen würden das Herunterfahren sonst blockieren.
 
 ## Tests
@@ -192,4 +263,7 @@ Abgedeckt: Zusammenführen der Extra-Felder (Merge- und Replace-Verhalten), Näc
 Schreib-Flow inkl. Wiederherstellen von `verpackt` nach `writeNfcTag success` (gegen einen Fake-FilaMan-WebSocket-
 Server, inkl. Busy, kein Tag, Verbindungs-Artefakt, doppelte UID), History-Diff und Quellen-Zuordnung, Reconnect von
 Waage und Spoolman (echte WebSocket-Server), Login/Setup/Schutz der Routen, Secrets, KI-Import (Zuordnung, Retry,
-keine doppelten Filamente).
+keine doppelten Filamente), Inventur (alle drei Optionen inkl. Clamp und `reset_initial_weight`, Messungen nur von der
+Waage und nur während aktiver Inventur, letzte Messung zählt, Rückgängig, manuelles Bestätigen, Fortsetzen nach
+Neustart, PATCH-Payloads beim Übernehmen, Archivieren fehlender, Abbrechen mit/ohne Zurücksetzen, „anderweitig
+geändert“, Fehler sammeln und erneut versuchen).

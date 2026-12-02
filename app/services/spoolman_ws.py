@@ -45,6 +45,20 @@ class SpoolmanWatcher:
         self._task: asyncio.Task | None = None
         self._stopping = False
         self._waiters: list[tuple[int, Callable[[dict], bool], asyncio.Future]] = []
+        self._listeners: list[Callable] = []
+
+    def add_listener(self, callback: Callable) -> None:
+        """callback(etype, spool_id, before, after, source) – async; wird für jedes Spool-Event aufgerufen,
+        nachdem die Quelle bestimmt wurde (determine() wird nicht erneut aufgerufen)."""
+        self._listeners.append(callback)
+
+    async def _notify_listeners(self, etype: str, spool_id: int, before: dict | None, after: dict | None,
+                                source: str) -> None:
+        for callback in list(self._listeners):
+            try:
+                await callback(etype, spool_id, before, after, source)
+            except Exception:  # noqa: BLE001
+                log.exception("Listener für Spool-Events fehlgeschlagen")
 
     # --- Lebenszyklus --------------------------------------------------------
     async def start(self) -> None:
@@ -197,6 +211,7 @@ class SpoolmanWatcher:
             self._update_snapshot(spool_id, after)
             await self.db.save_snapshot(spool_id, after)
             self._notify_waiters(spool_id, spool)
+            await self._notify_listeners(etype, spool_id, before, after, source)
             self.bus.publish("spool_changed", {"id": spool_id, "type": etype})
             return
         source = self.tracker.determine(spool_id, diff, added=etype == "added")
@@ -204,6 +219,7 @@ class SpoolmanWatcher:
         self._update_snapshot(spool_id, after)
         await self.db.save_snapshot(spool_id, after)
         self._notify_waiters(spool_id, spool)
+        await self._notify_listeners(etype, spool_id, before, after, source)
         self.bus.publish("spool_changed", {"id": spool_id, "type": etype})
 
     def _update_snapshot(self, spool_id: int, spool: dict | None) -> None:

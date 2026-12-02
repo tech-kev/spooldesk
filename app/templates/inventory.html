@@ -1,0 +1,388 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block content %}
+<div x-data="inventoryPage()" x-cloak class="space-y-4">
+
+  <template x-if="loading"><div class="card p-8 text-center text-muted">Lade …</div></template>
+
+  {# Schritte #}
+  <template x-if="!loading && active">
+    <ol class="grid grid-cols-3 gap-2 text-center text-xs font-semibold">
+      <template x-for="(s, i) in [['capture','Erfassen'],['evaluate','Auswerten'],['result','Übernehmen']]" :key="s[0]">
+        <li class="truncate rounded-xl border px-1 py-2"
+            :class="phase === s[0] ? 'border-accent bg-accent/15 text-fg' : 'border-line bg-card text-muted'">
+          <span x-text="s[1]"></span>
+        </li>
+      </template>
+    </ol>
+  </template>
+
+  {# ================================================================ Keine Inventur #}
+  <template x-if="!loading && !active">
+    <div class="space-y-4">
+      <section class="card p-5">
+        <div class="flex items-start gap-3">
+          <div class="grid size-12 shrink-0 place-items-center rounded-2xl bg-accent/15 text-accent">{{ icon("scale", "size-7") }}</div>
+          <div>
+            <p class="text-lg font-bold">Inventur</p>
+            <p class="text-sm text-muted">Alle Spulen nacheinander auf die Waage legen (oder manuell bestätigen), danach auswerten
+              und erst dann in Spoolman übernehmen. Während des Erfassens wird nichts korrigiert.</p>
+          </div>
+        </div>
+        <ol class="mt-4 grid gap-2 text-sm">
+          <li class="rounded-xl bg-card2 p-3"><b>1. Erfassen</b> – Spule mit Tag auflegen, warten bis grün, runternehmen.</li>
+          <li class="rounded-xl bg-card2 p-3"><b>2. Auswerten</b> – Beutelgewicht abziehen, Abweichungen prüfen, je Spule entscheiden.</li>
+          <li class="rounded-xl bg-card2 p-3"><b>3. Übernehmen</b> – Werte setzen, fehlende Spulen archivieren, Bericht speichern.</li>
+        </ol>
+        <button type="button" class="btn btn-primary mt-4 h-14 w-full text-base" @click="start()" :disabled="busy">{{ icon("plus") }}Inventur starten</button>
+      </section>
+      <template x-if="lastReport">
+        <section class="card p-4">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="font-bold">Letzter Bericht <span class="font-normal text-muted" x-text="'· ' + fmtDate(lastReport.finished)"></span></h2>
+            <button type="button" class="btn btn-secondary btn-sm" @click="copyReport(lastReport.report)">Kopieren</button>
+          </div>
+          <pre class="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-card2 p-3 text-xs" x-text="lastReport.report"></pre>
+        </section>
+      </template>
+    </div>
+  </template>
+
+  {# ================================================================ 1. Erfassen #}
+  <template x-if="!loading && phase === 'capture'">
+    <div class="space-y-4">
+      {# Zähler #}
+      <section class="card p-4">
+        <div class="grid grid-cols-4 gap-2 text-center">
+          <div><p class="text-2xl font-black tabular-nums" x-text="counts.open || 0"></p><p class="text-xs text-muted">offen</p></div>
+          <div><p class="text-2xl font-black tabular-nums text-emerald-500" x-text="counts.weighed || 0"></p><p class="text-xs text-muted">gewogen</p></div>
+          <div><p class="text-2xl font-black tabular-nums text-sky-500" x-text="counts.confirmed || 0"></p><p class="text-xs text-muted">bestätigt</p></div>
+          <div><p class="text-2xl font-black tabular-nums" :class="counts.problems ? 'text-rose-500' : ''" x-text="counts.problems || 0"></p><p class="text-xs text-muted">Probleme</p></div>
+        </div>
+        <div class="mt-3 h-2.5 overflow-hidden rounded-full bg-card2">
+          <div class="h-full rounded-full bg-emerald-500 transition-all" :style="'width:' + progress + '%'"></div>
+        </div>
+        <div class="mt-2 flex items-center justify-between text-xs text-muted">
+          <span x-text="progress + ' % erfasst'"></span>
+          <button type="button" class="inline-flex items-center gap-1.5" @click="toggleFeedback()">
+            <span class="dot" :class="feedback ? 'bg-emerald-500' : 'bg-zinc-500'"></span>
+            <span x-text="feedback ? 'Ton & Vibration an' : 'Ton & Vibration aus'"></span>
+          </button>
+        </div>
+      </section>
+
+      <template x-if="wakeHint">
+        <div class="flex items-start gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+          <span class="text-amber-500">{{ icon("info", "size-5") }}</span>
+          <p class="flex-1">Der Bildschirm kann hier (ohne HTTPS) nicht wach gehalten werden. Stell die automatische Bildschirmsperre am Handy für die Inventur etwas länger ein.</p>
+          <button type="button" class="text-muted" @click="wakeHint = false" aria-label="Schließen">{{ icon("x", "size-5") }}</button>
+        </div>
+      </template>
+
+      <template x-if="!$store.status.scale.online">
+        <div class="flex items-center gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-3 text-sm">
+          <span class="dot bg-rose-500"></span><span class="flex-1">Waage offline – manuelles Bestätigen geht trotzdem.</span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="$store.status.connectScale()">Verbinden</button>
+        </div>
+      </template>
+
+      {# Große Statuskarte #}
+      <section class="overflow-hidden rounded-3xl shadow-xl transition-colors duration-100" :class="cardStyle.cls">
+        <div class="p-5">
+          <div class="flex items-center justify-between gap-3">
+            <p class="text-2xl font-black" x-text="cardStyle.title"></p>
+            <span class="rounded-full bg-black/20 px-3 py-1 text-xs font-bold" x-show="card.spool && card.spool.state && card.phase !== 'idle'"
+                  x-text="card.spool ? stateLabel(card.spool.state) : ''"></span>
+          </div>
+          <p class="mt-1 text-sm font-medium opacity-90" x-text="card.message || cardStyle.hint"></p>
+
+          <template x-if="card.spool">
+            <div class="mt-4 flex items-center gap-4">
+              <div class="swatch size-24 shrink-0 rounded-2xl border-2 border-white/40" :style="swatch(card.spool)"></div>
+              <div class="min-w-0">
+                <p class="text-7xl font-black leading-none tabular-nums" x-text="card.spool.number ? '#' + card.spool.number : '–'"></p>
+                <p class="mt-1 truncate font-semibold" x-text="spoolTitle(card.spool)"></p>
+                <p class="truncate text-sm opacity-80" x-text="card.spool.vendor"></p>
+              </div>
+            </div>
+          </template>
+          <template x-if="card.spool">
+            <div class="mt-4 grid grid-cols-2 gap-2">
+              <div class="rounded-xl bg-black/15 p-3"><p class="text-xs opacity-80">vorher</p>
+                <p class="text-2xl font-black tabular-nums" x-text="fmtWeight(card.spool.before_remaining)"></p></div>
+              <div class="rounded-xl bg-black/15 p-3"><p class="text-xs opacity-80">gemessen</p>
+                <p class="text-2xl font-black tabular-nums" x-text="card.spool.measured_remaining != null ? fmtWeight(card.spool.measured_remaining) : '…'"></p></div>
+            </div>
+          </template>
+          <template x-if="card.phase === 'error'">
+            <div class="mt-4 rounded-xl bg-black/15 p-3 text-sm font-semibold">
+              <p x-show="card.label" x-text="card.label"></p>
+              <p x-show="card.sm_id" x-text="'Spoolman-ID ' + card.sm_id"></p>
+              <p class="mt-1 text-xs font-normal opacity-90">Wird unter „Probleme“ gesammelt. Spule beiseitelegen und später prüfen.</p>
+            </div>
+          </template>
+          <template x-if="!card.spool && card.phase === 'idle'">
+            <div class="mt-6 grid place-items-center py-6 opacity-70">{{ icon("nfc", "size-16") }}</div>
+          </template>
+        </div>
+      </section>
+
+      {# Zuletzt #}
+      <section x-show="recent.length">
+        <h2 class="mb-2 text-sm font-bold uppercase tracking-wide text-muted">Zuletzt</h2>
+        <div class="card divide-y divide-line">
+          <template x-for="r in recent" :key="r.spool_id">
+            <div class="flex items-center gap-3 p-3">
+              <span class="swatch size-10 rounded-lg" :style="swatch(r)"></span>
+              <div class="min-w-0 flex-1">
+                <p class="truncate font-semibold"><span x-text="r.number ? '#' + r.number + ' ' : ''"></span><span x-text="spoolTitle(r)"></span></p>
+                <p class="text-xs text-muted"><span x-text="stateLabel(r.state)"></span>
+                  <template x-if="r.measured_remaining != null"><span x-text="' · ' + fmtWeight(r.before_remaining) + ' → ' + fmtWeight(r.measured_remaining)"></span></template></p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" @click="undo(r)">{{ icon("refresh", "size-4") }}Rückgängig</button>
+            </div>
+          </template>
+        </div>
+      </section>
+
+      {# Manuell #}
+      <section class="card p-4">
+        <h2 class="mb-3 font-bold">Manuell bestätigen</h2>
+        <div class="grid grid-cols-[1fr_auto] gap-2">
+          <div class="input flex h-14 items-center justify-center text-3xl font-black tabular-nums" x-text="keypad || 'Nr.'" :class="!keypad && 'text-muted'"></div>
+          <button type="button" class="btn btn-secondary h-14" @click="noNumberOpen = true">Ohne Nummer</button>
+        </div>
+        <div class="mt-2 grid grid-cols-3 gap-2">
+          <template x-for="k in ['1','2','3','4','5','6','7','8','9','del','0','ok']" :key="k">
+            <button type="button" class="btn h-14 text-xl" :class="k === 'ok' ? 'btn-primary' : 'btn-secondary'" @click="key(k)"
+                    x-text="k === 'del' ? '⌫' : (k === 'ok' ? 'Suchen' : k)"></button>
+          </template>
+        </div>
+        <template x-if="lookupResult && lookupResult.length">
+          <div class="mt-3 grid gap-2">
+            <template x-for="r in lookupResult" :key="r.spool_id">
+              <div class="flex items-center gap-3 rounded-xl border border-line bg-card2 p-3">
+                <span class="swatch size-12 rounded-xl" :style="swatch(r)"></span>
+                <div class="min-w-0 flex-1">
+                  <p class="truncate font-semibold" x-text="'#' + r.number + ' ' + spoolTitle(r)"></p>
+                  <p class="text-xs text-muted"><span x-text="r.vendor"></span> · <span x-text="stateLabel(r.state)"></span> · vorher <span x-text="fmtWeight(r.before_remaining)"></span></p>
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" x-show="r.state !== 'weighed'" @click="confirmItem(r)">Bestätigen</button>
+                <span class="badge state-im_einsatz" x-show="r.state === 'weighed'">gewogen</span>
+              </div>
+            </template>
+          </div>
+        </template>
+      </section>
+
+      {# Offen #}
+      <details class="card p-4">
+        <summary class="flex cursor-pointer list-none items-center justify-between font-bold">
+          <span>Offen (<span x-text="openItems.length"></span>)</span><span class="text-muted">{{ icon("chevron-right", "size-5") }}</span>
+        </summary>
+        <div class="mt-3 grid gap-1.5">
+          <template x-for="r in openItems" :key="r.spool_id">
+            <div class="flex items-center gap-3 rounded-xl bg-card2 px-3 py-2">
+              <span class="w-10 text-right font-black tabular-nums" x-text="r.number ? '#' + r.number : '–'"></span>
+              <span class="swatch size-6 rounded-full" :style="swatch(r)"></span>
+              <span class="min-w-0 flex-1 truncate text-sm" x-text="spoolTitle(r)"></span>
+              <span class="badge state-verpackt" x-show="r.verpackt">verpackt</span>
+            </div>
+          </template>
+          <p class="text-sm text-muted" x-show="!openItems.length">Alle Spulen erfasst.</p>
+        </div>
+      </details>
+
+      <div class="grid gap-2">
+        <button type="button" class="btn btn-primary h-14 text-base" @click="setPhase('evaluate')" :disabled="busy">{{ icon("check") }}Fertig – auswerten</button>
+        <button type="button" class="btn btn-secondary text-rose-500" @click="abortOpen = true">Inventur abbrechen</button>
+      </div>
+    </div>
+  </template>
+
+  {# ================================================================ 2. Auswerten #}
+  <template x-if="!loading && phase === 'evaluate' && ev">
+    <div class="space-y-4">
+      <section class="card p-4">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="label" for="bag">Beutelgewicht (g)</label>
+            <input id="bag" type="number" min="0" step="0.5" inputmode="decimal" class="input text-lg font-bold" x-model="params.bag_weight" @input="paramsChanged()">
+          </div>
+          <div>
+            <label class="label" for="thr">Schwelle (g)</label>
+            <input id="thr" type="number" min="0" step="1" inputmode="numeric" class="input text-lg font-bold" x-model="params.threshold" @input="paramsChanged()">
+          </div>
+        </div>
+        <p class="mt-2 text-xs text-muted">Gewogen wurde im Minigrip-Beutel – FilaMan hat das Bruttogewicht inkl. Beutel an Spoolman geschickt. „Messung − Beutel“ zieht ihn wieder ab.</p>
+        <div class="mt-4 grid grid-cols-2 gap-2 text-center">
+          <div class="rounded-xl bg-card2 p-3"><p class="text-xs text-muted">Restgewicht vorher</p><p class="text-xl font-black tabular-nums" x-text="fmtWeight(ev.sum_before)"></p></div>
+          <div class="rounded-xl bg-card2 p-3"><p class="text-xs text-muted">nachher</p><p class="text-xl font-black tabular-nums" x-text="fmtWeight(ev.sum_after)"></p></div>
+        </div>
+      </section>
+
+      <section>
+        <div class="mb-2 flex flex-wrap items-center gap-2">
+          <h2 class="mr-auto text-sm font-bold uppercase tracking-wide text-muted">Gewogen (<span x-text="ev.rows.length"></span>)</h2>
+          <button type="button" class="chip" :class="onlyDeviations && 'chip-active'" @click="onlyDeviations = !onlyDeviations"
+                  x-text="'nur Abweichungen > ' + (ev.threshold || 0) + ' g'"></button>
+        </div>
+        <div class="mb-2 grid grid-cols-2 gap-2">
+          <button type="button" class="btn btn-secondary btn-sm" @click="setAll('minus_bag')">alle Messung − Beutel</button>
+          <button type="button" class="btn btn-secondary btn-sm" @click="setAll('before')">alle vor Inventur</button>
+        </div>
+        <p class="mb-2 text-xs text-muted" x-show="onlyDeviations && visibleRows.length < ev.rows.length"
+           x-text="(ev.rows.length - visibleRows.length) + ' unauffällige Spulen ausgeblendet (werden mit ihrer Auswahl übernommen)'"></p>
+        <div class="grid gap-2">
+          <template x-for="r in visibleRows" :key="r.spool_id">
+            <article class="card overflow-hidden">
+              <div class="flex items-center gap-3 p-3">
+                <div class="swatch grid size-12 shrink-0 place-items-center rounded-xl" :style="swatch(r)">
+                  <span class="rounded bg-black/45 px-1 text-sm font-black text-white" x-text="r.number || '–'"></span>
+                </div>
+                <div class="min-w-0 flex-1">
+                  <p class="truncate font-semibold" x-text="spoolTitle(r)"></p>
+                  <div class="mt-0.5 flex flex-wrap gap-1">
+                    <span class="badge state-verpackt" x-show="r.verpackt">verpackt</span>
+                    <span class="badge bg-rose-500/15 text-rose-500" x-show="r.heavier_than_start">schwerer als Startgewicht</span>
+                    <span class="badge bg-amber-500/15 text-amber-600 dark:text-amber-400" x-show="r.changed_elsewhere">seit Messung anderweitig geändert</span>
+                    <span class="badge bg-zinc-500/15 text-muted" x-show="r.initial_was_reset" title="Spoolman hat initial_weight beim Messen erhöht – wird beim Übernehmen zurückgesetzt">Startgewicht zurückgesetzt</span>
+                  </div>
+                </div>
+              </div>
+              <div class="grid grid-cols-4 gap-px border-y border-line bg-line text-center text-sm">
+                <div class="bg-card p-2"><p class="text-[11px] text-muted">vorher</p><p class="font-bold tabular-nums" x-text="fmtWeight(r.before_remaining)"></p></div>
+                <div class="bg-card p-2"><p class="text-[11px] text-muted">gemessen</p><p class="font-bold tabular-nums" x-text="fmtWeight(r.measured)"></p></div>
+                <div class="bg-card p-2"><p class="text-[11px] text-muted">− Beutel</p><p class="font-bold tabular-nums" x-text="fmtWeight(r.minus_bag)"></p></div>
+                <div class="bg-card p-2"><p class="text-[11px] text-muted">Δ vorher</p>
+                  <p class="font-bold tabular-nums" :class="r.deviates ? (r.delta < 0 ? 'text-rose-500' : 'text-emerald-500') : ''" x-text="fmtDelta(r.delta)"></p></div>
+              </div>
+              <div class="grid grid-cols-3 gap-1 p-2">
+                <template x-for="c in INV_CHOICES" :key="c.key">
+                  <button type="button" class="rounded-lg border px-2 py-2.5 text-xs font-semibold transition"
+                          :class="r.choice === c.key ? 'border-accent bg-accent text-accent-fg' : 'border-line bg-card2 text-muted'"
+                          @click="setChoice(r, c.key)">
+                    <span x-text="c.label"></span>
+                  </button>
+                </template>
+              </div>
+              <p class="px-3 pb-3 text-xs text-muted">Ergebnis: <b class="text-fg" x-text="fmtWeight(r.result)"></b></p>
+            </article>
+          </template>
+          <p class="card p-6 text-center text-sm text-muted" x-show="!visibleRows.length">Keine auffälligen Spulen.</p>
+        </div>
+      </section>
+
+      <section class="card p-4" x-show="ev.missing.length">
+        <h2 class="font-bold">Fehlend (<span x-text="ev.missing.length"></span>) <span class="text-sm font-normal text-muted">– weder gewogen noch bestätigt</span></h2>
+        <div class="mt-3 grid gap-1.5">
+          <template x-for="m in ev.missing" :key="m.spool_id">
+            <label class="flex items-center gap-3 rounded-xl bg-card2 px-3 py-2">
+              <input type="checkbox" class="size-5 accent-rose-600" :checked="m.archive" @change="setArchive(m, $event.target.checked)">
+              <span class="w-10 text-right font-black tabular-nums" x-text="m.number ? '#' + m.number : '–'"></span>
+              <span class="swatch size-6 rounded-full" :style="swatch(m)"></span>
+              <span class="min-w-0 flex-1 truncate text-sm" x-text="spoolTitle(m)"></span>
+              <span class="text-xs text-muted" x-text="m.archive ? 'archivieren' : 'behalten'"></span>
+            </label>
+          </template>
+        </div>
+      </section>
+
+      <section class="card p-4" x-show="ev.confirmed.length">
+        <h2 class="font-bold">Nur bestätigt (<span x-text="ev.confirmed.length"></span>) <span class="text-sm font-normal text-muted">– bleiben unverändert</span></h2>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          <template x-for="c in ev.confirmed" :key="c.spool_id">
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-card2 px-2.5 py-1 text-xs">
+              <span class="swatch size-3.5 rounded-full" :style="swatch(c)"></span><span x-text="c.number ? '#' + c.number : spoolTitle(c)"></span>
+            </span>
+          </template>
+        </div>
+      </section>
+
+      <section class="card p-4" x-show="ev.unknown_tags.length || ev.archived_found.length">
+        <h2 class="font-bold">Probleme</h2>
+        <div class="mt-2 grid gap-1.5 text-sm">
+          <template x-for="e in ev.archived_found" :key="'a' + e.id">
+            <p class="rounded-xl bg-card2 px-3 py-2"><b>Archivierte Spule gefunden</b> · Spoolman-ID <span x-text="e.sm_id"></span><span x-show="e.label" x-text="' – ' + e.label"></span></p>
+          </template>
+          <template x-for="e in ev.unknown_tags" :key="'u' + e.id">
+            <p class="rounded-xl bg-card2 px-3 py-2"><b x-text="eventLabel(e.kind)"></b> · <span x-text="fmtDateTime(e.ts)"></span><span x-show="e.sm_id" x-text="' · ID ' + e.sm_id"></span></p>
+          </template>
+        </div>
+      </section>
+
+      <div class="grid gap-2">
+        <button type="button" class="btn btn-primary h-14 text-base" @click="applyAll()" :disabled="busy">{{ icon("check") }}Übernehmen …</button>
+        <button type="button" class="btn btn-secondary" @click="setPhase('capture')" :disabled="busy">Zurück zum Erfassen</button>
+        <button type="button" class="btn btn-ghost text-rose-500" @click="abortOpen = true">Inventur abbrechen</button>
+      </div>
+    </div>
+  </template>
+
+  {# ================================================================ 3. Ergebnis mit Fehlern #}
+  <template x-if="!loading && phase === 'result'">
+    <div class="space-y-4">
+      <section class="card border-amber-500/50 p-4">
+        <p class="text-lg font-bold">Nicht alles konnte übernommen werden</p>
+        <p class="text-sm text-muted">Fehlgeschlagene Spulen erneut versuchen oder trotzdem abschließen.</p>
+        <div class="mt-3 grid gap-1.5 text-sm" x-show="ev">
+          <template x-for="r in (ev ? ev.rows.concat(ev.missing).filter(x => x.apply_status === 'error') : [])" :key="r.spool_id">
+            <p class="rounded-xl bg-rose-500/10 px-3 py-2"><b x-text="r.number ? '#' + r.number : spoolTitle(r)"></b> – <span x-text="r.apply_error"></span></p>
+          </template>
+        </div>
+        <div class="mt-4 grid gap-2">
+          <button type="button" class="btn btn-primary" @click="retry()" :disabled="busy">{{ icon("refresh", "size-5") }}Fehlgeschlagene erneut versuchen</button>
+          <button type="button" class="btn btn-secondary" @click="closeWithErrors()" :disabled="busy">Trotzdem abschließen</button>
+        </div>
+      </section>
+      <template x-if="active.report">
+        <section class="card p-4">
+          <div class="flex items-center justify-between"><h2 class="font-bold">Bericht</h2>
+            <button type="button" class="btn btn-secondary btn-sm" @click="copyReport(active.report)">Kopieren</button></div>
+          <pre class="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-card2 p-3 text-xs" x-text="active.report"></pre>
+        </section>
+      </template>
+    </div>
+  </template>
+
+  {# ================================================================ Sheets #}
+  <div x-show="noNumberOpen" class="sheet-backdrop" x-transition.opacity @click="noNumberOpen = false"></div>
+  <div x-show="noNumberOpen" class="sheet" x-transition>
+    <h2 class="text-lg font-bold">Offene Spulen ohne Nummer</h2>
+    <p class="text-sm text-muted">Antippen = als vorhanden bestätigen (ohne Gewicht).</p>
+    <div class="mt-3 grid max-h-[55dvh] gap-2 overflow-y-auto">
+      <template x-for="r in openWithoutNumber" :key="r.spool_id">
+        <button type="button" class="flex w-full min-w-0 items-center gap-3 rounded-xl border border-line bg-card2 p-3 text-left" @click="confirmItem(r)">
+          <span class="swatch size-12 rounded-xl" :style="swatch(r)"></span>
+          <span class="min-w-0 flex-1"><span class="block truncate font-semibold" x-text="spoolTitle(r)"></span>
+            <span class="block text-xs text-muted" x-text="r.vendor + (r.verpackt ? ' · verpackt' : '')"></span></span>
+          <span class="text-accent">{{ icon("check", "size-5") }}</span>
+        </button>
+      </template>
+      <p class="py-6 text-center text-sm text-muted" x-show="!openWithoutNumber.length">Keine offenen Spulen ohne Nummer.</p>
+    </div>
+    <button type="button" class="btn btn-secondary mt-4 w-full" @click="noNumberOpen = false">Schließen</button>
+  </div>
+
+  <div x-show="abortOpen" class="sheet-backdrop" x-transition.opacity @click="abortOpen = false"></div>
+  <div x-show="abortOpen" class="sheet" x-transition>
+    <h2 class="text-lg font-bold">Inventur abbrechen?</h2>
+    <p class="mt-1 text-sm text-muted">Hinweis: FilaMan hat die Messwerte (inkl. Beutel) beim Wiegen bereits in Spoolman geschrieben.</p>
+    <div class="mt-4 grid gap-2">
+      <label class="flex cursor-pointer items-start gap-3 rounded-xl border p-3" :class="abortReset ? 'border-accent bg-accent/10' : 'border-line bg-card2'">
+        <input type="radio" class="mt-1 size-5 accent-violet-600" :checked="abortReset" @change="abortReset = true">
+        <span><b>Gewogene Spulen auf Wert vor Inventur zurücksetzen</b><span class="block text-xs text-muted">Startgewicht, Verbrauch und Datumsfelder wie vor dem Start.</span></span>
+      </label>
+      <label class="flex cursor-pointer items-start gap-3 rounded-xl border p-3" :class="!abortReset ? 'border-accent bg-accent/10' : 'border-line bg-card2'">
+        <input type="radio" class="mt-1 size-5 accent-violet-600" :checked="!abortReset" @change="abortReset = false">
+        <span><b>Ohne Änderungen verwerfen</b><span class="block text-xs text-muted">Die gemessenen Werte (mit Beutel) bleiben in Spoolman stehen.</span></span>
+      </label>
+    </div>
+    <div class="mt-5 grid grid-cols-2 gap-3">
+      <button type="button" class="btn btn-secondary" @click="abortOpen = false">Zurück</button>
+      <button type="button" class="btn btn-danger" @click="abort()" :disabled="busy">Abbrechen</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/inventory.js?v={{ asset_version }}"></script>{% endblock %}

@@ -36,6 +36,41 @@ CREATE TABLE IF NOT EXISTS spool_snapshot (
     spool_id INTEGER PRIMARY KEY,
     data     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS inventory (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    started    REAL NOT NULL,
+    finished   REAL,
+    status     TEXT NOT NULL,              -- active | applied | aborted
+    phase      TEXT NOT NULL DEFAULT 'capture',  -- capture | evaluate | result
+    bag_weight REAL,
+    threshold  REAL,
+    report     TEXT
+);
+CREATE TABLE IF NOT EXISTS inventory_item (
+    inventory_id       INTEGER NOT NULL,
+    spool_id           INTEGER NOT NULL,
+    before             TEXT NOT NULL,      -- JSON, eingefrorener Stand bei Start
+    state              TEXT NOT NULL DEFAULT 'open',  -- open | weighed | confirmed
+    measured_remaining REAL,               -- Rohwert nach FilaMan/Spoolman measure
+    measured_at        REAL,
+    method             TEXT,               -- scale | manual
+    choice             TEXT,               -- minus_bag | raw | before (NULL = Default)
+    initial_was_reset  INTEGER NOT NULL DEFAULT 0,
+    changed_elsewhere  INTEGER NOT NULL DEFAULT 0,
+    archive            INTEGER NOT NULL DEFAULT 1,  -- fehlende Spule beim Übernehmen archivieren
+    updated            REAL,
+    apply_status       TEXT,               -- ok | error
+    apply_error        TEXT,
+    PRIMARY KEY (inventory_id, spool_id)
+);
+CREATE TABLE IF NOT EXISTS inventory_event (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    inventory_id INTEGER NOT NULL,
+    ts           REAL NOT NULL,
+    kind         TEXT NOT NULL,            -- empty_tag | unknown_tag | archived_spool | unknown_spool
+    sm_id        TEXT,
+    label        TEXT
+);
 """
 
 
@@ -50,6 +85,8 @@ class Database:
         self._conn = await aiosqlite.connect(self.path)
         self._conn.row_factory = aiosqlite.Row
         await self._conn.execute("PRAGMA journal_mode=WAL")
+        # Im WAL-Modus ist NORMAL sicher gegen Korruption; ohne fsync pro Commit (auf mergerfs/HDD sonst ~1 s je Commit)
+        await self._conn.execute("PRAGMA synchronous=NORMAL")
         await self._conn.executescript(SCHEMA)
         await self._conn.commit()
 

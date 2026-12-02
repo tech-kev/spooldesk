@@ -6,9 +6,18 @@ nfc_id und Gewicht per HTTP nach Spoolman.
     python tools/fake_filaman.py --port 8765 --spoolman http://127.0.0.1:7912
 
 Steuerung über eine zusätzliche WebSocket-Nachricht (z. B. mit `python -m websockets ws://127.0.0.1:8765/ws`):
-    {"type": "_sim", "action": "read", "sm_id": "12", "weight": 1180}   Spule auflegen
+    {"type": "_sim", "action": "read", "sm_id": "12", "weight": 1180}   Spule auflegen (Tag lesen + einmal measure)
     {"type": "_sim", "action": "remove"}                                  Spule abnehmen
     {"type": "_sim", "action": "empty"}                                   leeren Tag auflegen
+    {"type": "_sim", "action": "unknown"}                                 Tag ohne Spoolman-ID auflegen
+
+oder bequemer per Kommandozeile (z. B. für die Inventur):
+    python tools/fake_filaman.py sim read 12 --weight 1180
+    python tools/fake_filaman.py sim read 12            # nur Tag, keine Messung (→ "nochmal auflegen")
+    python tools/fake_filaman.py sim empty | unknown | remove
+
+Wie die Firmware schickt der Fake pro Auflegen genau EINMAL PUT /spool/{id}/measure (Brutto), sobald das
+Gewicht "stabil" ist (> 5 g, nach --measure-delay Sekunden).
 """
 
 import argparse
@@ -49,12 +58,12 @@ async def write(args, payload):
 async def simulate(args, msg):
     action = msg.get("action")
     if action == "read":
-        state["weight"] = int(msg.get("weight", 0))
+        state["weight"] = float(msg.get("weight", 0))
         await broadcast({"type": "nfcTag", "payload": {"found": 1}})
         await broadcast({"type": "nfcData", "payload": {"sm_id": str(msg["sm_id"]), "color_hex": "FFFFFF", "type": "PLA",
                                                         "brand": "Bambu Lab"}})
         if state["weight"] > 5:
-            await asyncio.sleep(2)
+            await asyncio.sleep(args.measure_delay)
             async with httpx.AsyncClient(timeout=10) as http:
                 await http.put(f"{args.spoolman}/api/v1/spool/{msg['sm_id']}/measure", json={"weight": state["weight"]})
     elif action == "remove":
@@ -64,13 +73,42 @@ async def simulate(args, msg):
     elif action == "empty":
         await broadcast({"type": "nfcTag", "payload": {"found": 1}})
         await broadcast({"type": "nfcData", "payload": {"error": "Empty Tag or Data not readable"}})
+    elif action == "unknown":
+        await broadcast({"type": "nfcTag", "payload": {"found": 1}})
+        await broadcast({"type": "nfcData", "payload": {"sm_id": "0", "color_hex": "FFFFFF", "type": "PLA"}})
+
+
+async def send_sim(port: int, message: dict) -> None:
+    from websockets.asyncio.client import connect
+
+    async with connect(f"ws://127.0.0.1:{port}/ws") as ws:
+        await ws.send(json.dumps({"type": "_sim", **message}))
+        await asyncio.sleep(0.3)
 
 
 def main():
+    import sys
+
+    if len(sys.argv) > 1 and sys.argv[1] == "sim":
+        sim = argparse.ArgumentParser(prog="fake_filaman.py sim")
+        sim.add_argument("action", choices=["read", "remove", "empty", "unknown"])
+        sim.add_argument("sm_id", nargs="?")
+        sim.add_argument("--weight", type=float, default=0)
+        sim.add_argument("--port", type=int, default=8765)
+        sa = sim.parse_args(sys.argv[2:])
+        msg = {"action": sa.action}
+        if sa.action == "read":
+            if not sa.sm_id:
+                sim.error("read braucht eine Spoolman-ID")
+            msg.update({"sm_id": sa.sm_id, "weight": sa.weight})
+        asyncio.run(send_sim(sa.port, msg))
+        return
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--spoolman", default="http://127.0.0.1:7912")
     parser.add_argument("--tag-delay", type=float, default=2.0)
+    parser.add_argument("--measure-delay", type=float, default=2.0)
     args = parser.parse_args()
 
     async def handler(ws):

@@ -244,6 +244,7 @@ document.addEventListener("alpine:init", () => {
       es.addEventListener("spool_changed", (ev) => window.dispatchEvent(new CustomEvent("spool-changed", { detail: JSON.parse(ev.data) })));
       es.addEventListener("history", (ev) => window.dispatchEvent(new CustomEvent("history-entry", { detail: JSON.parse(ev.data) })));
       es.addEventListener("write_progress", (ev) => Alpine.store("writer").progress(JSON.parse(ev.data)));
+      es.addEventListener("inventory", (ev) => window.dispatchEvent(new CustomEvent("inventory-state", { detail: JSON.parse(ev.data) })));
       es.onerror = () => { /* Browser verbindet selbst neu (retry: 3000) */ };
     },
     async connectScale() {
