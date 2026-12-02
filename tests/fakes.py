@@ -104,7 +104,17 @@ class FakeSpoolman:
                 return ok([copy.deepcopy(s) for s in self.spools.values() if archived or not s["archived"]])
             if path == "/spool" and method == "POST":
                 sid = self._next["spool"]
-                spool = self.add_spool(body["filament_id"], extra=body.get("extra"))
+                if body["filament_id"] not in self.filaments:
+                    return httpx.Response(404, json={"message": "filament not found"})
+                extra = body.get("extra") or {}
+                unknown = set(extra) - {f["key"] for f in self.fields}
+                if unknown:
+                    raise ValueError(f"Unknown extra field {sorted(unknown)[0]}.")
+                spool = self.add_spool(body["filament_id"], extra=extra, location=body.get("location"),
+                                       archived=bool(body.get("archived", False)))
+                if "initial_weight" in body:
+                    spool.update(initial_weight=body["initial_weight"], used_weight=0.0,
+                                 remaining_weight=body["initial_weight"])
                 if "price" in body:
                     spool["price"] = body["price"]
                 assert spool["id"] == sid
@@ -125,12 +135,20 @@ class FakeSpoolman:
                     return ok(copy.deepcopy(self.patch(sid, body)))
             if path == "/filament" and method == "GET":
                 return ok([copy.deepcopy(f) for f in self.filaments.values()])
+            if path.startswith("/filament/") and method == "GET":
+                fid = int(path.split("/")[2])
+                if fid not in self.filaments:
+                    return httpx.Response(404, json={"message": "not found"})
+                return ok(copy.deepcopy(self.filaments[fid]))
             if path.startswith("/filament/") and method == "PATCH":
                 fid = int(path.split("/")[2])
                 self.filaments[fid].update(body)
                 return ok(copy.deepcopy(self.filaments[fid]))
             if path == "/filament" and method == "POST":
-                vendor = self.vendors[body.pop("vendor_id")]
+                if not (body.get("density", 0) > 0 and body.get("diameter", 0) > 0):
+                    return httpx.Response(422, json={"message": "density/diameter required"})
+                vendor_id = body.pop("vendor_id", None)
+                vendor = self.vendors[vendor_id] if vendor_id is not None else None
                 fid = self._next["filament"]
                 self._next["filament"] += 1
                 f = {"id": fid, "vendor": vendor, "extra": {}, **body}

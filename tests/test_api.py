@@ -116,7 +116,7 @@ async def test_spools_list_and_number_flow(app_env):
     new = fake.add_spool(extra={"verpackt": "true"})
     r = (await http.get("/api/spools")).json()
     assert r["next_number"] == 2
-    assert r["counts"] == {"unbeschriftet": 1, "verpackt": 1, "im_einsatz": 1, "leer": 0}
+    assert r["counts"] == {"unbeschriftet": 1, "verpackt": 1, "im_einsatz": 1, "leer": 0, "leerspule": 0}
     assert [s["id"] for s in (await http.get("/api/spools?state=unbeschriftet")).json()["spools"]] == [new["id"]]
 
     # Konflikt: Nummer 3 ist belegt

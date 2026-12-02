@@ -11,15 +11,28 @@ Fallstricke (verifiziert im Code von Tag v0.22.1):
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import logging
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import httpx
 
 from . import logic
 
 log = logging.getLogger(__name__)
+
+# Quelle, unter der eigene Änderungen im Verlauf erscheinen (Default "tool"; Telegram-Antworten → "telegram")
+_acting_source: contextvars.ContextVar[str] = contextvars.ContextVar("spooldesk_source", default=logic.SOURCE_TOOL)
+
+# Extra-Felder, die SpoolDesk bei Bedarf selbst in Spoolman anlegt: key → (Name, Feldtyp)
+AUTO_FIELDS = {
+    logic.VERPACKT_KEY: ("Verpackt", "boolean"),
+    logic.REFILL_KEY: ("Refill", "boolean"),
+    logic.LEERSPULE_KEY: ("Leerspule", "boolean"),
+    logic.SPULENTYP_KEY: ("Spulentyp", "text"),
+}
 
 
 class SpoolmanError(Exception):
@@ -95,13 +108,29 @@ class SpoolmanClient:
 
     async def ensure_bool_field(self, key: str, name: str) -> bool:
         """Legt ein boolesches Spool-Extra-Feld an, falls es fehlt. True = neu angelegt."""
+        return await self._ensure_field(key, name, "boolean")
+
+    async def ensure_text_field(self, key: str, name: str) -> bool:
+        """Legt ein Text-Extra-Feld an der Spule an, falls es fehlt. True = neu angelegt."""
+        return await self._ensure_field(key, name, "text")
+
+    async def _ensure_field(self, key: str, name: str, field_type: str) -> bool:
         fields = await self.fields("spool", fresh=True)
         if any(f.get("key") == key for f in fields):
             return False
-        await self.request("POST", f"/field/spool/{key}", json={"name": name, "field_type": "boolean", "order": 0})
+        await self.request("POST", f"/field/spool/{key}", json={"name": name, "field_type": field_type, "order": 0})
         self._fields_cache.pop("spool", None)
         log.info("Extra-Feld '%s' in Spoolman angelegt", key)
         return True
+
+    async def ensure_auto_fields(self, keys) -> set[str]:
+        """Legt fehlende SpoolDesk-Felder (verpackt, refill, leerspule, spulentyp) an; liefert die bekannten Keys."""
+        known = await self.known_extra_keys()
+        missing = [k for k in keys if k in AUTO_FIELDS and k not in known]
+        for key in missing:
+            name, field_type = AUTO_FIELDS[key]
+            await self._ensure_field(key, name, field_type)
+        return await self.known_extra_keys() if missing else known
 
     # --- Spulen ----------------------------------------------------------------
     async def list_spools(self, allow_archived: bool = True) -> list[dict]:
@@ -111,9 +140,19 @@ class SpoolmanClient:
     async def get_spool(self, spool_id: int) -> dict:
         return await self.request("GET", f"/spool/{int(spool_id)}")
 
+    @staticmethod
+    @contextlib.contextmanager
+    def acting_as(source: str) -> Iterator[None]:
+        """Eigene Änderungen in diesem Block (gleicher asyncio-Task) im Verlauf unter ``source`` verbuchen."""
+        token = _acting_source.set(source)
+        try:
+            yield
+        finally:
+            _acting_source.reset(token)
+
     def _mark(self, spool_id: int) -> None:
         if self.tracker:
-            self.tracker.mark_tool(spool_id)
+            self.tracker.mark_tool(spool_id, _acting_source.get())
 
     async def patch_spool(self, spool_id: int, data: dict) -> dict:
         self._mark(spool_id)
@@ -135,21 +174,33 @@ class SpoolmanClient:
             spool = current if current is not None else await self.get_spool(spool_id)
             merged = logic.merge_extra(spool.get("extra") or {}, extra, raw_updates=raw_extra,
                                        fallback=fallback_extra)
-            known = await self.known_extra_keys()
-            if logic.VERPACKT_KEY in merged and logic.VERPACKT_KEY not in known:
-                await self.ensure_verpackt_field()
-                known = await self.known_extra_keys()
+            known = await self.ensure_auto_fields(merged)
             dropped = set(merged) - known
             if dropped:
                 log.warning("Spule %s: unbekannte Extra-Felder %s werden nicht mitgeschrieben", spool_id, sorted(dropped))
             data["extra"] = {k: v for k, v in merged.items() if k in known}
         return await self.patch_spool(spool_id, data)
 
-    async def archive_spool(self, spool_id: int) -> dict:
-        """Archiviert eine Spule und leert ihre nfc_id (Tag wird wiederverwendet)."""
+    async def archive_spool(self, spool_id: int, keep_reel: bool = False) -> dict:
+        """Archiviert eine Spule und leert ihre nfc_id.
+
+        - ``keep_reel=False``: Spule ist weg, die Nummer wird frei (leerspule=false, falls gesetzt).
+        - ``keep_reel=True``: Plastikspule mit Tag/Beutel bleibt als Leerspule (leerspule=true, Spulentyp aus dem
+          Material, location bleibt) – die Nummer ist dann nur noch für ein passendes Refill vergebbar.
+          Ohne gültige Nummer gibt es keine Leerspule; dann wie ``keep_reel=False``.
+        """
         spool = await self.get_spool(spool_id)
-        extra = {logic.NFC_KEY: ""} if logic.NFC_KEY in (spool.get("extra") or {}) else None
-        return await self.update_spool(spool_id, extra=extra, fields={"archived": True}, current=spool)
+        current = spool.get("extra") or {}
+        extra: dict[str, Any] = {}
+        if logic.NFC_KEY in current:
+            extra[logic.NFC_KEY] = ""
+        if keep_reel and logic.parse_number(spool.get("location")) is not None:
+            material = (spool.get("filament") or {}).get("material")
+            extra[logic.LEERSPULE_KEY] = True
+            extra[logic.SPULENTYP_KEY] = logic.reel_type_for_material(material)
+        elif logic.LEERSPULE_KEY in current:
+            extra[logic.LEERSPULE_KEY] = False
+        return await self.update_spool(spool_id, extra=extra or None, fields={"archived": True}, current=spool)
 
     async def create_spool(self, data: dict) -> dict:
         if self.tracker:
@@ -169,6 +220,9 @@ class SpoolmanClient:
 
     async def create_vendor(self, data: dict) -> dict:
         return await self.request("POST", "/vendor", json=data)
+
+    async def get_filament(self, filament_id: int) -> dict:
+        return await self.request("GET", f"/filament/{int(filament_id)}")
 
     async def create_filament(self, data: dict) -> dict:
         return await self.request("POST", "/filament", json=data)

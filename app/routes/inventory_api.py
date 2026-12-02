@@ -53,15 +53,16 @@ async def confirm(request: Request, spool_id: int):
     return {"item": await _run(svc(request).confirm(spool_id))}
 
 
-class ConfirmOnly(BaseModel):
+class ArchiveNowBody(BaseModel):
     confirm: bool = False
+    keep_reel: bool = False
 
 
 @router.post("/items/{spool_id}/archive-now")
-async def archive_now(request: Request, spool_id: int, body: ConfirmOnly):
+async def archive_now(request: Request, spool_id: int, body: ArchiveNowBody):
     if not body.confirm:
         raise HTTPException(400, "Archivieren muss bestätigt werden.")
-    return {"item": await _run(svc(request).archive_now(spool_id))}
+    return {"item": await _run(svc(request).archive_now(spool_id, keep_reel=body.keep_reel))}
 
 
 @router.post("/items/{spool_id}/undo")

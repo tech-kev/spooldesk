@@ -71,6 +71,18 @@ CREATE TABLE IF NOT EXISTS inventory_event (
     sm_id        TEXT,
     label        TEXT
 );
+CREATE TABLE IF NOT EXISTS telegram_prompt (
+    token      TEXT PRIMARY KEY,          -- zufälliges Token in callback_data
+    spool_id   INTEGER NOT NULL,
+    chat_id    TEXT NOT NULL,
+    message_id INTEGER,
+    weight     REAL,                      -- Restgewicht bei der Messung
+    created    REAL NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'open',  -- open | done | expired | replaced
+    result     TEXT,                      -- keep_reel | gone | not_empty | skipped:<grund>
+    updated    REAL
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_prompt_spool ON telegram_prompt(spool_id, status);
 """
 
 
@@ -232,6 +244,24 @@ class Database:
         for row in rows:
             row["diff"] = json.loads(row["diff"]) if row["diff"] else None
         return rows
+
+    async def archived_since(self, spool_ids: list[int]) -> dict[int, float]:
+        """Zeitpunkt der letzten Archivierung je Spule laut Verlauf (fehlt, wenn nichts protokolliert ist)."""
+        if not spool_ids:
+            return {}
+        marks = ",".join("?" * len(spool_ids))
+        rows = await self.fetchall(
+            f"SELECT spool_id, ts, diff FROM history WHERE kind = 'spool' AND spool_id IN ({marks}) "
+            "AND diff LIKE '%\"archived\"%' ORDER BY ts", list(spool_ids))
+        since: dict[int, float] = {}
+        for row in rows:
+            try:
+                change = (json.loads(row["diff"]).get("fields") or {}).get("archived")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(change, list) and len(change) == 2 and change[1] is True:
+                since[row["spool_id"]] = row["ts"]
+        return since
 
     async def clear_history(self) -> None:
         await self.execute("DELETE FROM history")

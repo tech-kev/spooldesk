@@ -223,6 +223,9 @@ class InventoryService:
                     await self._problem(inv.EVENT_UNKNOWN_SPOOL, str(spool_id), None)
                     return
                 if spool.get("archived"):
+                    if await self._is_free_reel(spool):
+                        await self._empty_reel_card(spool)
+                        return
                     await self._problem(inv.EVENT_ARCHIVED_SPOOL, str(spool_id), logic.label_of(spool),
                                         number=spool.get("location"))
                     return
@@ -249,6 +252,23 @@ class InventoryService:
             kind = inv.EVENT_EMPTY_TAG if state == "empty" else inv.EVENT_UNKNOWN_TAG
             sm_id = str(((tag.get("payload") or {}).get("sm_id")) or "") or None
             await self._problem(kind, sm_id, None)
+
+    async def _is_free_reel(self, spool: dict) -> bool:
+        """Tag einer freien Leerspule (archiviert + leerspule + Nummer frei)? Gehört nicht zur Inventur."""
+        if not logic.has_empty_reel_flag(spool):
+            return False
+        spools = list((await self._current_spools()).values())
+        reel = logic.free_empty_reels(spools).get(logic.parse_number(spool.get("location")) or -1)
+        return reel is not None and reel.get("id") == spool.get("id")
+
+    async def _empty_reel_card(self, spool: dict) -> None:
+        """Neutral anzeigen, nicht unter "Probleme" sammeln."""
+        self._cancel_timeout()
+        number = logic.parse_number(spool.get("location"))
+        reel_type = logic.REEL_TYPE_LABELS[logic.reel_type_of(spool)]
+        self.card = {"phase": "reel", "ts": time.time(), "number": number, "reel_type": reel_type,
+                     "message": f"Leerspule #{number} ({reel_type}) – nicht Teil der Inventur"}
+        await self.publish()
 
     async def _lookup_spool(self, spool_id: int) -> dict | None:
         if self.watcher is not None and spool_id in self.watcher.snapshots:
@@ -303,8 +323,8 @@ class InventoryService:
         await self.publish()
         return item_view(await self.item(spool_id))
 
-    async def archive_now(self, spool_id: int) -> dict:
-        """Spule sofort in Spoolman archivieren (bestehende Logik: nfc_id wird geleert)."""
+    async def archive_now(self, spool_id: int, keep_reel: bool = False) -> dict:
+        """Spule sofort in Spoolman archivieren (nfc_id wird geleert; ``keep_reel``: Leerspule behalten)."""
         item = await self.item(spool_id)
         if item is None:
             raise InventoryError("Spule gehört nicht zu dieser Inventur.")
@@ -312,12 +332,13 @@ class InventoryService:
             raise InventoryError("Spule ist bereits archiviert.")
         if item["state"] == inv.STATE_WEIGHED:
             raise InventoryError("Spule ist gewogen – erst „Rückgängig“, dann archivieren.")
-        await self.spoolman.archive_spool(spool_id)
+        await self.spoolman.archive_spool(spool_id, keep_reel=keep_reel)
         await self.db.execute("UPDATE inventory_item SET state = 'archived', method = 'manual', updated = ? "
                               "WHERE inventory_id = ? AND spool_id = ?", (time.time(), self.active["id"], spool_id))
         self._pending.pop(spool_id, None)
         before = item["before"]
-        await self._history("archived", "Inventur: während des Erfassens archiviert", spool_id=spool_id,
+        await self._history("archived", "Inventur: während des Erfassens archiviert"
+                            + (" – Leerspule behalten" if keep_reel else " – Spule weg, Nummer frei"), spool_id=spool_id,
                             number=before.get("location") or None, label=before.get("label"))
         await self.publish()
         return item_view(await self.item(spool_id))
@@ -429,7 +450,8 @@ class InventoryService:
                     if not row["archive"] or (retry and item.get("apply_status") == "ok"):
                         continue
                     try:
-                        await self.spoolman.archive_spool(row["spool_id"])
+                        # Nicht gefunden = Spule ist weg → Nummer wird frei (keine Leerspule)
+                        await self.spoolman.archive_spool(row["spool_id"], keep_reel=False)
                     except SpoolmanError as exc:
                         errors += 1
                         await self._set_apply(row["spool_id"], "error", str(exc))

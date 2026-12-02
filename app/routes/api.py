@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import auth, importer, logic
+from ..services.reels import ReelError
 from ..services.scale import ScaleError
 from ..settings import SECRET_KEYS, normalize_host, normalize_url
 from ..spoolman import SpoolmanError
@@ -35,6 +36,17 @@ async def _run(coro):
         return await coro
     except SpoolmanError as exc:
         raise spoolman_error(exc) from exc
+
+
+def reel_error(exc: ReelError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status, content={"detail": exc.detail, **exc.payload})
+
+
+def _summaries(ctx, spools: list[dict]) -> tuple[list[dict], dict[int, dict]]:
+    reels = logic.free_empty_reels(spools)
+    free_ids = {r["id"] for r in reels.values()}
+    pid = ctx.reels.placeholder_id
+    return [logic.summarize(s, free_reel_ids=free_ids, placeholder_id=pid) for s in spools], reels
 
 
 # ---------------------------------------------------------------------------
@@ -86,38 +98,76 @@ def _matches_query(summary: dict, query: str) -> bool:
     return all(part in haystack.lower() for part in query.split())
 
 
+STATE_EMPTY_REEL = "leerspule"  # Pseudo-Zustand für den Filter "Leerspulen" (freie Leerspulen)
+
+
+def _filter_key(summary: dict) -> str | None:
+    if summary["is_empty_reel_free"]:
+        return STATE_EMPTY_REEL
+    if summary["placeholder"]:
+        return None  # aufgelöste/übernommene Platzhalter-Spule: kein echter Bestand, zählt nirgends
+    return summary["state"]
+
+
 @router.get("/spools")
 async def list_spools(request: Request, state: str = "", q: str = ""):
     ctx = ctx_of(request)
     spools = await _run(ctx.spoolman.list_spools(allow_archived=True))
-    summaries = [logic.summarize(s) for s in spools]
-    counts = {key: 0 for key in logic.STATE_LABELS}
+    summaries, reels = _summaries(ctx, spools)
+    counts = {key: 0 for key in (*logic.STATE_LABELS, STATE_EMPTY_REEL)}
     for s in summaries:
-        counts[s["state"]] += 1
+        key = _filter_key(s)
+        if key:
+            counts[key] += 1
     states = {s for s in state.split(",") if s} or {logic.STATE_UNLABELED, logic.STATE_PACKED, logic.STATE_IN_USE}
-    result = [s for s in summaries if s["state"] in states and _matches_query(s, q)]
+    result = [s for s in summaries if _filter_key(s) in states and _matches_query(s, q)]
+    if STATE_EMPTY_REEL in states:
+        details = {d["spool_id"]: d for d in await ctx.reels.describe(spools)}
+        for s in result:
+            if s["id"] in details:
+                s["reel"] = details[s["id"]]
     result.sort(key=lambda s: (s["number"] is None, s["number"] or 0, -(s["id"] or 0)))
     return {"spools": result, "counts": counts, "next_number": logic.next_free_number(spools),
-            "state_labels": logic.STATE_LABELS}
+            "free_empty_reels": logic.empty_reel_list(spools, reels),
+            "state_labels": {**logic.STATE_LABELS, STATE_EMPTY_REEL: "Leerspulen"}}
 
 
 @router.get("/spools/{spool_id}")
 async def get_spool(request: Request, spool_id: int):
     ctx = ctx_of(request)
     spool = await _run(ctx.spoolman.get_spool(spool_id))
+    if spool.get("archived") and logic.has_empty_reel_flag(spool):
+        spools = await _run(ctx.spoolman.list_spools(allow_archived=True))
+        summaries, _ = _summaries(ctx, spools)
+        summary = next((s for s in summaries if s["id"] == spool_id), None) or logic.summarize(spool)
+    else:
+        summary = logic.summarize(spool, placeholder_id=ctx.reels.placeholder_id)
     history = await ctx.db.query_history(spool_id=spool_id, limit=200)
-    return {"spool": logic.summarize(spool), "history": history}
+    return {"spool": summary, "history": history}
 
 
 @router.get("/next-number")
-async def next_number(request: Request):
+async def next_number(request: Request, spool_id: int | None = None):
+    """Nächste normale Nummer, freie Leerspulen und – mit ``spool_id`` – der Vorschlag für diese Spule."""
     ctx = ctx_of(request)
     spools = await _run(ctx.spoolman.list_spools(allow_archived=True))
-    return {"next_number": logic.next_free_number(spools)}
+    result = {"next_number": logic.next_free_number(spools), "free_empty_reels": logic.empty_reel_list(spools),
+              "suggestion": None}
+    if spool_id is not None:
+        target = next((s for s in spools if s["id"] == spool_id), None)
+        if target is None:
+            raise HTTPException(404, "Spule nicht gefunden")
+        result["suggestion"] = logic.suggest_number(spools, target)
+    return result
 
 
 class ConfirmBody(BaseModel):
     confirm: bool = False
+
+
+class ArchiveBody(BaseModel):
+    confirm: bool = False
+    keep_reel: bool = False
 
 
 @router.post("/spools/{spool_id}/unpack")
@@ -128,41 +178,80 @@ async def unpack(request: Request, spool_id: int):
 
 
 @router.post("/spools/{spool_id}/archive")
-async def archive(request: Request, spool_id: int, body: ConfirmBody):
+async def archive(request: Request, spool_id: int, body: ArchiveBody):
+    """``keep_reel``: Leerspule behalten (Nummer nur noch für ein passendes Refill) statt Nummer freigeben."""
     if not body.confirm:
         raise HTTPException(400, "Archivieren muss bestätigt werden.")
     ctx = ctx_of(request)
-    spool = await _run(ctx.spoolman.archive_spool(spool_id))
-    return {"spool": logic.summarize(spool)}
+    spool = await _run(ctx.spoolman.archive_spool(spool_id, keep_reel=body.keep_reel))
+    spools = await _run(ctx.spoolman.list_spools(allow_archived=True))
+    summaries, _ = _summaries(ctx, spools)
+    summary = next((s for s in summaries if s["id"] == spool_id), None) or logic.summarize(spool)
+    return {"spool": summary}
 
 
 class NumberBody(BaseModel):
     number: int = Field(ge=1, le=99999)
     packed: bool | None = None
     archive_conflict: bool = False
+    dissolve_empty_reel: bool = False  # bewusste Ausnahme: Leerspule auflösen & Nummer übernehmen
+    refill: bool | None = None         # Altbestand: vorher gefragtes "Refill oder mit Spule?" mitschreiben
 
 
 @router.post("/spools/{spool_id}/number")
 async def set_number(request: Request, spool_id: int, body: NumberBody):
     ctx = ctx_of(request)
-    spools = await _run(ctx.spoolman.list_spools(allow_archived=True))
-    target = next((s for s in spools if s["id"] == spool_id), None)
-    if target is None:
-        raise HTTPException(404, "Spule nicht gefunden")
-    if target.get("archived"):
-        raise HTTPException(400, "Archivierte Spulen bekommen keine Nummer.")
-    conflict = logic.find_number_conflict(spools, body.number, exclude_id=spool_id)
-    if conflict is not None:
-        if not body.archive_conflict:
-            return JSONResponse(status_code=409, content={
-                "detail": f"Nummer {body.number} ist bereits vergeben.",
-                "conflict": logic.summarize(conflict),
-            })
-        await _run(ctx.spoolman.archive_spool(conflict["id"]))
-    extra = {logic.VERPACKT_KEY: body.packed} if body.packed is not None else None
-    spool = await _run(ctx.spoolman.update_spool(spool_id, extra=extra, fields={"location": str(body.number)},
-                                                 current=target))
-    return {"spool": logic.summarize(spool), "archived_conflict": conflict["id"] if conflict else None}
+    try:
+        result = await _run(ctx.reels.assign_number(
+            spool_id, body.number, packed=body.packed, archive_conflict=body.archive_conflict,
+            dissolve_empty_reel=body.dissolve_empty_reel, refill=body.refill))
+    except ReelError as exc:
+        return reel_error(exc)
+    return {**result, "spool": logic.summarize(result["spool"])}
+
+
+class RefillBody(BaseModel):
+    refill: bool
+
+
+@router.post("/spools/{spool_id}/refill")
+async def set_refill(request: Request, spool_id: int, body: RefillBody):
+    ctx = ctx_of(request)
+    spool = await _run(ctx.reels.set_refill(spool_id, body.refill))
+    return {"spool": logic.summarize(spool)}
+
+
+# ---------------------------------------------------------------------------
+# Leerspulen
+# ---------------------------------------------------------------------------
+
+class EmptyReelBody(BaseModel):
+    number: int = Field(ge=1, le=99999)
+    reel_type: str = logic.REEL_STANDARD
+    confirm: bool = False
+
+
+@router.post("/empty-reels")
+async def create_empty_reel(request: Request, body: EmptyReelBody):
+    if not body.confirm:
+        raise HTTPException(400, "Anlegen muss bestätigt werden.")
+    ctx = ctx_of(request)
+    try:
+        spool = await _run(ctx.reels.create_empty_reel(body.number, body.reel_type))
+    except ReelError as exc:
+        return reel_error(exc)
+    return {"spool": logic.summarize(spool, free_reel_ids={spool["id"]}, placeholder_id=ctx.reels.placeholder_id)}
+
+
+@router.post("/empty-reels/{spool_id}/dissolve")
+async def dissolve_empty_reel(request: Request, spool_id: int, body: ConfirmBody):
+    if not body.confirm:
+        raise HTTPException(400, "Auflösen muss bestätigt werden.")
+    ctx = ctx_of(request)
+    try:
+        return await _run(ctx.reels.dissolve(spool_id))
+    except ReelError as exc:
+        return reel_error(exc)
 
 
 class WriteBody(BaseModel):
@@ -388,7 +477,7 @@ async def import_analyze(request: Request, files: list[UploadFile] = File(defaul
 @router.post("/import/match")
 async def import_match(request: Request, item: importer.ImportItem):
     ctx = ctx_of(request)
-    filaments = await _run(ctx.spoolman.list_filaments())
+    filaments = importer.usable_filaments(await _run(ctx.spoolman.list_filaments()))
     try:
         externals = await ctx.spoolman.external_filaments()
     except SpoolmanError:

@@ -16,6 +16,7 @@ from .db import Database
 from .events import EventBus
 from .logging_setup import setup_logging
 from .services.inventory import InventoryService
+from .services.reels import ReelService
 from .services.scale import ScaleService
 from .services.spoolman_ws import SpoolmanWatcher
 from .settings import Settings
@@ -36,6 +37,7 @@ class Context:
     watcher: SpoolmanWatcher
     scale: ScaleService
     inventory: InventoryService
+    reels: ReelService
 
 
 async def build_context(db_path=None, *, start_services: bool = True, **overrides) -> Context:
@@ -63,7 +65,8 @@ async def build_context(db_path=None, *, start_services: bool = True, **override
     await inventory.load()
     watcher.add_listener(inventory.on_spool_event)
     scale.add_tag_listener(inventory.on_tag)
-    ctx = Context(db, settings, bus, tracker, spoolman, watcher, scale, inventory)
+    reels = ReelService(spoolman, settings, db)
+    ctx = Context(db, settings, bus, tracker, spoolman, watcher, scale, inventory, reels)
     if start_services:
         await watcher.start()
         await scale.start()

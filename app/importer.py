@@ -470,8 +470,13 @@ def match_item(item: dict, filaments: list[dict], externals: list[dict]) -> dict
     return {"choice": choice, "options": options[:8]}
 
 
+def usable_filaments(filaments: list[dict]) -> list[dict]:
+    """Ohne das Platzhalter-Filament für leer gekaufte Spulen – es darf nie als Treffer auftauchen."""
+    return [f for f in filaments if not logic.is_placeholder_filament(f)]
+
+
 async def propose(result: ImportResult, client: SpoolmanClient) -> list[dict]:
-    filaments = await client.list_filaments()
+    filaments = usable_filaments(await client.list_filaments())
     try:
         externals = await client.external_filaments()
     except Exception as exc:  # noqa: BLE001
@@ -547,7 +552,7 @@ async def commit(positions: list[CommitPosition], client: SpoolmanClient) -> lis
     await client.ensure_verpackt_field()
     if any(p.refill is not None for p in positions):
         await client.ensure_bool_field(logic.REFILL_KEY, "Refill")
-    filaments = await client.list_filaments()
+    filaments = usable_filaments(await client.list_filaments())
     vendors = await client.list_vendors()
     externals: dict[str, dict] = {}
     if any(p.kind == "spoolmandb" for p in positions):
