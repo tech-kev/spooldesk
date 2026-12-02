@@ -31,7 +31,7 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
 - **Spulen:** Liste mit Filter nach Zustand (inkl. *Leerspulen*) und Suche nach Nummer/Hersteller/Farbe. Pro Spule
   *Auspacken*, *Tag schreiben*, *Nummer ändern*, *Archivieren* (zwei Wege, siehe unten) und *Details* mit Zeitleiste aus
   dem Verlauf. Oben steht die nächste freie Nummer und „Leerspulen frei: Standard 4, 12 · ABS/ASA 17“.
-- **Beschriften:** alle unbeschrifteten Spulen; Spule wählen → Nummer wird vorgeschlagen (Refill: passende freie
+- **Beschriften:** alle unbeschrifteten Spulen (Filter *Alle* / *Ohne Refills* / *Nur Refills*, wird im Browser gemerkt); Spule wählen → Nummer wird vorgeschlagen (Refill: passende freie
   Leerspule, sonst die nächste normale Nummer; frei editierbar) → *Speichern & Tag schreiben* oder *Nur Nummer speichern*
   (geht auch ohne Waage). Danach geht es automatisch mit der nächsten Spule weiter (Serienmodus). Ist die Nummer schon
   belegt, zeigt SpoolDesk die Spule an und bietet *alte Spule archivieren und Nummer übernehmen* an – nur nach
