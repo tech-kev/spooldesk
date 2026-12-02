@@ -64,6 +64,9 @@ class InventoryService:
         self._timeout_task: asyncio.Task | None = None
         self._applying = False
         self._lock = asyncio.Lock()
+        # Messungen, die vor der Tag-Meldung ankamen (FilaMan sendet nfcData erst ~3 s nach dem Lesen)
+        self._pending: dict[int, tuple[float, dict]] = {}
+        self._clock = time.monotonic
 
     # --- Laden / Zustand ---------------------------------------------------------
     async def load(self) -> None:
@@ -174,26 +177,34 @@ class InventoryService:
         if item is None:
             return
         if source == logic.SOURCE_SCALE and inv.is_measurement(before, after):
-            measured = after.get("remaining_weight")
-            if not isinstance(measured, (int, float)):
-                return
-            again = item["state"] != inv.STATE_OPEN
-            now = time.time()
-            await self.db.execute(
-                "UPDATE inventory_item SET state = 'weighed', measured_remaining = ?, measured_at = ?, method = 'scale', "
-                "initial_was_reset = ?, changed_elsewhere = 0, updated = ? WHERE inventory_id = ? AND spool_id = ?",
-                (float(measured), now, int(inv.initial_was_reset(item["before"], after)), now,
-                 self.active["id"], spool_id))
-            item = await self.item(spool_id)
-            self._cancel_timeout()
-            self.card = {"phase": "measured", "spool": item_view(item), "ts": now, "overwritten": again,
-                         "message": "Neue Messung hat die alte überschrieben" if again else "Messung angekommen"}
-            await self.publish()
-        elif (source != logic.SOURCE_SCALE and item["state"] == inv.STATE_WEIGHED
-              and inv.weight_changed(before, after)):
+            self._pending.pop(spool_id, None)
+            await self._record_measurement(item, after)
+            return
+        if inv.is_measurement(before, after):
+            # Evtl. FilaMan, dessen Tag-Meldung noch unterwegs ist → beim Tag-Lesen nachträglich übernehmen
+            self._pending[spool_id] = (self._clock(), after)
+        if item["state"] == inv.STATE_WEIGHED and inv.weight_changed(before, after):
             await self.db.execute("UPDATE inventory_item SET changed_elsewhere = 1 WHERE inventory_id = ? AND spool_id = ?",
                                   (self.active["id"], spool_id))
             await self.publish()
+
+    async def _record_measurement(self, item: dict, after: dict) -> None:
+        measured = after.get("remaining_weight")
+        if not isinstance(measured, (int, float)):
+            return
+        spool_id = item["spool_id"]
+        again = item["state"] != inv.STATE_OPEN
+        now = time.time()
+        await self.db.execute(
+            "UPDATE inventory_item SET state = 'weighed', measured_remaining = ?, measured_at = ?, method = 'scale', "
+            "initial_was_reset = ?, changed_elsewhere = 0, updated = ? WHERE inventory_id = ? AND spool_id = ?",
+            (float(measured), now, int(inv.initial_was_reset(item["before"], after)), now,
+             self.active["id"], spool_id))
+        item = await self.item(spool_id)
+        self._cancel_timeout()
+        self.card = {"phase": "measured", "spool": item_view(item), "ts": now, "overwritten": again,
+                     "message": "Neue Messung hat die alte überschrieben" if again else "Messung angekommen"}
+        await self.publish()
 
     async def on_tag(self, tag: dict) -> None:
         """Hook aus dem ScaleService: Tag gelesen."""
@@ -218,6 +229,11 @@ class InventoryService:
                     "INSERT OR IGNORE INTO inventory_item(inventory_id, spool_id, before, state) VALUES(?, ?, ?, 'open')",
                     (self.active["id"], spool_id, json.dumps(inv.snapshot_before(spool))))
                 item = await self.item(spool_id)
+            pending = self._pending.pop(spool_id, None)
+            if pending is not None and self._clock() - pending[0] <= logic.LATE_READ_WINDOW_S:
+                # Gewicht kam schon vor der Tag-Meldung → direkt grün
+                await self._record_measurement(item, pending[1])
+                return
             again = item["state"] != inv.STATE_OPEN
             self.card = {"phase": "again" if again else "reading", "spool": item_view(item), "ts": now,
                          "message": "Neue Messung überschreibt die alte" if again else "Tag gelesen – wiegt …"}

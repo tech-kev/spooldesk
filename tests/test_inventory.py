@@ -343,3 +343,38 @@ async def test_changed_elsewhere(env, fake):
     assert item["changed_elsewhere"] is True and item["measured_remaining"] == 700.0
     ev = await svc.evaluation()
     assert ev["rows"][0]["changed_elsewhere"]
+
+
+async def test_measurement_before_tag_message_counts(env, fake):
+    """FilaMan 2.0.10: measure kommt oft ~3 s VOR nfcData (vTaskDelay in scanRfidTask)."""
+    a, b, c, d, old = seed(fake)
+    await env.watcher.resync()
+    svc = await make_service(env)
+    await svc.start()
+    await measure(env, a["id"], 700.0, from_scale=False)  # Quelle zunächst "Andere"
+    assert (await svc.item(a["id"]))["state"] == "open"
+    await svc.on_tag({"state": "spool", "spool_id": a["id"]})  # Tag-Meldung kommt hinterher
+    item = await svc.item(a["id"])
+    assert item["state"] == "weighed" and item["measured_remaining"] == 700.0
+    assert svc.card["phase"] == "measured"
+    # Erneut wiegen, wieder Messung vor Tag: kein "anderweitig geändert"
+    await measure(env, a["id"], 690.0, from_scale=False)
+    assert (await svc.item(a["id"]))["changed_elsewhere"] is True
+    await svc.on_tag({"state": "spool", "spool_id": a["id"]})
+    item = await svc.item(a["id"])
+    assert item["measured_remaining"] == 690.0 and item["changed_elsewhere"] is False
+    assert svc.card["overwritten"] is True
+
+
+async def test_old_foreign_change_is_not_taken_as_measurement(env, fake):
+    a, b, c, d, old = seed(fake)
+    await env.watcher.resync()
+    svc = await make_service(env)
+    await svc.start()
+    t = [1000.0]
+    svc._clock = lambda: t[0]
+    await measure(env, a["id"], 700.0, from_scale=False)
+    t[0] += logic.LATE_READ_WINDOW_S + 1
+    await svc.on_tag({"state": "spool", "spool_id": a["id"]})
+    assert (await svc.item(a["id"]))["state"] == "open"
+    assert svc.card["phase"] == "reading"

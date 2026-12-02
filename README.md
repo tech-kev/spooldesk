@@ -118,6 +118,11 @@ verwerfen.
 - FilaMan 2.0.10 schickt nach dem Lesen des Tags und stabilem Gewicht **einmal pro Auflegen**
   `PUT /api/v1/spool/{id}/measure` mit dem **Bruttogewicht**. Gewichte laufen nicht über den FilaMan-WebSocket – SpoolDesk
   erkennt eine Messung am Spoolman-Event (Quelle „Waage“, Gewicht oder `last_used` geändert).
+- **Reihenfolge:** Die Tag-Meldung (`nfcData`) schickt FilaMan erst ~3 s nach dem Lesen (`vTaskDelay(3000)` in
+  `scanRfidTask`), das Gewicht dagegen sofort, sobald es stabil ist. Die Messung kommt bei Spoolman deshalb meist
+  **vor** der Tag-Meldung an. SpoolDesk merkt sich solche Gewichtsänderungen 20 s lang und ordnet sie der Waage zu,
+  sobald der Tag derselben Spule gemeldet wird – die Karte springt dann direkt auf grün (auch im Verlauf steht die
+  Änderung dann mit Quelle „Waage“).
 - Spoolman 0.22.1 rechnet Restgewicht = Brutto − Leergewicht (Spule, sonst Filament). Ist Brutto > Startgewicht +
   Leergewicht, setzt Spoolman das Startgewicht neu (`reset_initial_weight`, Verbrauch = 0). `measure` setzt außerdem
   `last_used`/`first_used`.

@@ -84,3 +84,29 @@ async def test_history_filters(env, db):
     assert len(await db.query_history(kind="scale")) == 1
     await db.clear_history()
     assert await db.query_history() == []
+
+
+async def test_weight_before_tag_is_reattributed_to_scale(env):
+    """Gewicht kommt vor der Tag-Meldung → nachträglich Quelle "Waage"."""
+    spool = env.fake.add_spool(location="9", remaining=800.0)
+    await env.watcher.resync()
+    env.fake.patch(spool["id"], {"remaining_weight": 780.0})
+    await env.settle()
+    rows = await env.db.query_history(spool_id=spool["id"])
+    assert rows[0]["source"] == logic.SOURCE_OTHER
+    assert await env.watcher.claim_for_scale(spool["id"]) is True
+    rows = await env.db.query_history(spool_id=spool["id"])
+    assert rows[0]["source"] == logic.SOURCE_SCALE
+    assert await env.watcher.claim_for_scale(spool["id"]) is False  # nur einmal
+
+
+async def test_late_tag_outside_window_does_not_reattribute(env):
+    spool = env.fake.add_spool(location="9", remaining=800.0)
+    await env.watcher.resync()
+    t = [500.0]
+    env.watcher._clock = lambda: t[0]
+    env.fake.patch(spool["id"], {"remaining_weight": 780.0})
+    await env.settle()
+    t[0] += logic.LATE_READ_WINDOW_S + 1
+    assert await env.watcher.claim_for_scale(spool["id"]) is False
+    assert (await env.db.query_history(spool_id=spool["id"]))[0]["source"] == logic.SOURCE_OTHER

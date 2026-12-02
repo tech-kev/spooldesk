@@ -17,7 +17,9 @@ oder bequemer per Kommandozeile (z. B. für die Inventur):
     python tools/fake_filaman.py sim empty | unknown | remove
 
 Wie die Firmware schickt der Fake pro Auflegen genau EINMAL PUT /spool/{id}/measure (Brutto), sobald das
-Gewicht "stabil" ist (> 5 g, nach --measure-delay Sekunden).
+Gewicht "stabil" ist (> 5 g, nach --measure-delay Sekunden). Und wie die Firmware meldet er den gelesenen Tag
+erst --nfc-delay Sekunden nach dem Lesen per WebSocket (scanRfidTask: vTaskDelay(3000) vor sendNfcData) –
+die Messung landet in Spoolman also meist VOR der Tag-Meldung.
 """
 
 import argparse
@@ -60,12 +62,19 @@ async def simulate(args, msg):
     if action == "read":
         state["weight"] = float(msg.get("weight", 0))
         await broadcast({"type": "nfcTag", "payload": {"found": 1}})
-        await broadcast({"type": "nfcData", "payload": {"sm_id": str(msg["sm_id"]), "color_hex": "FFFFFF", "type": "PLA",
-                                                        "brand": "Bambu Lab"}})
-        if state["weight"] > 5:
+
+        async def nfc_data():
+            await asyncio.sleep(args.nfc_delay)
+            await broadcast({"type": "nfcData", "payload": {"sm_id": str(msg["sm_id"]), "color_hex": "FFFFFF",
+                                                            "type": "PLA", "brand": "Bambu Lab"}})
+
+        async def weigh():
             await asyncio.sleep(args.measure_delay)
             async with httpx.AsyncClient(timeout=10) as http:
                 await http.put(f"{args.spoolman}/api/v1/spool/{msg['sm_id']}/measure", json={"weight": state["weight"]})
+
+        tasks = [nfc_data()] + ([weigh()] if state["weight"] > 5 else [])
+        await asyncio.gather(*tasks)
     elif action == "remove":
         state["weight"] = 0
         await broadcast({"type": "nfcTag", "payload": {"found": 0}})
@@ -108,7 +117,8 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--spoolman", default="http://127.0.0.1:7912")
     parser.add_argument("--tag-delay", type=float, default=2.0)
-    parser.add_argument("--measure-delay", type=float, default=2.0)
+    parser.add_argument("--measure-delay", type=float, default=0.5)
+    parser.add_argument("--nfc-delay", type=float, default=3.0)
     args = parser.parse_args()
 
     async def handler(ws):

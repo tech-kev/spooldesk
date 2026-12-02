@@ -28,6 +28,10 @@ SOURCE_SYSTEM = "system"
 
 # Fenster, in dem eine Spoolman-Änderung der Waage zugeordnet wird, nachdem sie die Spule gelesen hat
 SCALE_WINDOW_S = 30.0
+# FilaMan 2.0.10 schickt das Gewicht oft VOR der Tag-Meldung: Nach dem Lesen wartet die RFID-Task 3 s
+# (vTaskDelay in scanRfidTask), bevor sie nfcData sendet, die Hauptschleife misst aber sofort. Eine
+# Gewichtsänderung ohne vorherigen Tag gilt deshalb nachträglich als Waage, wenn der Tag binnen dieser Zeit folgt.
+LATE_READ_WINDOW_S = 20.0
 # Fenster, in dem eine Spoolman-Änderung einer eigenen Tool-Aktion zugeordnet wird
 TOOL_WINDOW_S = 10.0
 

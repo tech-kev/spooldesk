@@ -152,3 +152,15 @@ async def test_unknown_and_empty_tags(online, filaman):
     await filaman.broadcast({"type": "nfcData", "payload": {"error": "Empty Tag or Data not readable"}})
     await asyncio.sleep(0.05)
     assert online.scale.tag["state"] == "empty"
+
+
+async def test_tag_read_after_weight_claims_history_for_scale(online, filaman):
+    """Ende-zu-Ende über den Waagen-WebSocket: erst Gewicht in Spoolman, dann nfcData."""
+    spool = online.fake.add_spool(location="31", remaining=900.0)
+    await online.watcher.resync()
+    online.fake.patch(spool["id"], {"remaining_weight": 880.0})
+    await online.settle()
+    await filaman.read_tag(str(spool["id"]))
+    await asyncio.sleep(0.1)
+    rows = await online.db.query_history(spool_id=spool["id"], kind="spool")
+    assert rows[0]["source"] == logic.SOURCE_SCALE

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from typing import Callable
 
 from websockets.asyncio.client import connect
@@ -46,6 +47,9 @@ class SpoolmanWatcher:
         self._stopping = False
         self._waiters: list[tuple[int, Callable[[dict], bool], asyncio.Future]] = []
         self._listeners: list[Callable] = []
+        # Gewichtsänderungen mit Quelle "Andere", die evtl. gleich noch der Waage zugeordnet werden
+        self._unclaimed: dict[int, tuple[float, int]] = {}
+        self._clock = time.monotonic
 
     def add_listener(self, callback: Callable) -> None:
         """callback(etype, spool_id, before, after, source) – async; wird für jedes Spool-Event aufgerufen,
@@ -215,7 +219,9 @@ class SpoolmanWatcher:
             self.bus.publish("spool_changed", {"id": spool_id, "type": etype})
             return
         source = self.tracker.determine(spool_id, diff, added=etype == "added")
-        await self._record(spool_id, etype, before, after, diff, source=source)
+        entry = await self._record(spool_id, etype, before, after, diff, source=source)
+        if source == logic.SOURCE_OTHER and etype == "updated" and "remaining_weight" in diff["fields"]:
+            self._unclaimed[spool_id] = (self._clock(), entry["id"])
         self._update_snapshot(spool_id, after)
         await self.db.save_snapshot(spool_id, after)
         self._notify_waiters(spool_id, spool)
@@ -229,13 +235,25 @@ class SpoolmanWatcher:
             self.snapshots[spool_id] = spool
 
     async def _record(self, spool_id: int, action: str, before: dict | None, after: dict | None, diff: dict,
-                      *, source: str, message: str | None = None) -> None:
+                      *, source: str, message: str | None = None) -> dict:
         ref = after or before or {}
         number = (ref.get("location") or "") or None
         entry = await self.db.add_history(kind="spool", action=action, source=source, spool_id=spool_id,
                                           number=number, label=logic.label_of(ref) if ref else None,
                                           diff=diff, message=message)
         self.bus.publish("history", entry)
+        return entry
+
+    async def claim_for_scale(self, spool_id: int) -> bool:
+        """Die Waage hat gerade diese Spule gelesen: eine kurz zuvor als "Andere" verbuchte Gewichtsänderung
+        stammt dann von FilaMan (Gewicht kam vor der Tag-Meldung) → Quelle im Verlauf auf "Waage" korrigieren."""
+        pending = self._unclaimed.pop(int(spool_id), None)
+        if pending is None or self._clock() - pending[0] > logic.LATE_READ_WINDOW_S:
+            return False
+        await self.db.execute("UPDATE history SET source = ? WHERE id = ? AND source = ?",
+                              (logic.SOURCE_SCALE, pending[1], logic.SOURCE_OTHER))
+        self.bus.publish("history_source", {"id": pending[1], "source": logic.SOURCE_SCALE})
+        return True
 
     # --- Warten auf bestimmte Änderungen (Schreib-Flow) -------------------------
     def _notify_waiters(self, spool_id: int, spool: dict) -> None:

@@ -300,6 +300,8 @@ class ScaleService:
         if sm_id and sm_id != "0" and sm_id.isdigit():
             spool_id = int(sm_id)
             self.tracker.note_scale_read(spool_id)
+            if self.watcher is not None:
+                await self.watcher.claim_for_scale(spool_id)
             self.tag = {"state": "spool", "spool_id": spool_id, "payload": payload, "ts": time.time()}
             self._publish_status()
             number, label = self._spool_meta(spool_id)
