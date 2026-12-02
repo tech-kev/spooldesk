@@ -44,7 +44,7 @@ function inventoryPage() {
   return {
     loading: true, busy: false, active: null, counts: {}, card: { phase: "idle" }, recent: [], items: [], events: [],
     params: { bag_weight: 0, threshold: 20 }, lastReport: null, feedback,
-    keypad: "", lookupResult: null, noNumberOpen: false, abortOpen: false, abortReset: true,
+    keypad: "", lookupResult: null, noNumberOpen: false, confirming: null, abortOpen: false, abortReset: true,
     ev: null, onlyDeviations: true, applyResult: null, wakeLock: null, wakeHint: false, _reloadTimer: null,
 
     async init() {
@@ -167,12 +167,17 @@ function inventoryPage() {
       } catch (e) { toast(e.message, "error"); }
     },
     async confirmItem(item) {
+      if (this.confirming) return;
+      this.confirming = item.spool_id;
       try {
         await api("POST", `/api/inventory/items/${item.spool_id}/confirm`);
         toast(`${item.number ? "#" + item.number : spoolTitle(item)} bestätigt`, "success");
         this.keypad = ""; this.lookupResult = null;
+        // sofort aus "Offen" nehmen, Server-Stand kommt per SSE hinterher
+        const local = this.items.find((i) => i.spool_id === item.spool_id);
+        if (local) local.state = "confirmed";
         await this.reloadItems();
-      } catch (e) { toast(e.message, "error"); }
+      } catch (e) { toast(e.message, "error"); } finally { this.confirming = null; }
     },
     async undo(item) {
       try {
