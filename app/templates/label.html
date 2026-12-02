@@ -93,6 +93,17 @@
   {# Warteschlange #}
   <section>
     <h2 class="mb-2 text-sm font-bold uppercase tracking-wide text-muted" x-show="queue.length" x-text="ids.length ? 'Zu beschriften' : 'Unbeschriftete Spulen'"></h2>
+    <div class="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none]" x-show="queue.length">
+      <template x-for="f in refillFilters" :key="f.key">
+        <button type="button" class="chip" :class="refillFilter === f.key && 'chip-active'" @click="setFilter(f.key)">
+          <span x-text="f.label"></span>
+          <span class="rounded-full bg-card2 px-1.5 text-xs tabular-nums" x-text="filterCount(f.key)"></span>
+        </button>
+      </template>
+    </div>
+    <template x-if="!loading && queue.length && !visible.length">
+      <div class="card p-6 text-center text-sm text-muted">Keine Spulen in diesem Filter – <button type="button" class="text-accent underline" @click="setFilter('all')">alle zeigen</button></div>
+    </template>
     <template x-if="loading"><div class="card p-8 text-center text-muted">Lade …</div></template>
     <template x-if="!loading && !queue.length && !current">
       <div class="card grid place-items-center gap-2 p-10 text-center">
@@ -102,7 +113,7 @@
       </div>
     </template>
     <div class="grid gap-2">
-      <template x-for="s in queue" :key="s.id">
+      <template x-for="s in visible" :key="s.id">
         <button type="button" class="card flex w-full min-w-0 items-center gap-3 p-3 text-left transition"
                 :class="current && current.id === s.id ? 'border-accent ring-2 ring-accent/30' : ''" @click="select(s)">
           <span class="swatch size-12 rounded-xl" :style="swatch(s)"></span>
@@ -110,7 +121,10 @@
             <span class="block truncate font-semibold" x-text="spoolTitle(s)"></span>
             <span class="block truncate text-sm text-muted"><template x-if="s.number"><span x-text="'#' + s.number + ' · Tag fehlt · '"></span></template><span x-text="s.vendor"></span><template x-if="s.location_invalid"><span> · Ort „<span x-text="s.location"></span>“</span></template></span>
           </span>
-          <span class="badge state-unbeschriftet" x-text="s.needs_tag ? 'Tag fehlt' : 'wählen'"></span>
+          <span class="flex shrink-0 flex-col items-end gap-1">
+            <span class="badge state-unbeschriftet" x-text="s.needs_tag ? 'Tag fehlt' : 'wählen'"></span>
+            <span class="badge bg-card2 text-muted" x-text="s.refill === true ? 'Refill' : (s.refill === false ? 'mit Spule' : 'Refill?')"></span>
+          </span>
         </button>
       </template>
     </div>

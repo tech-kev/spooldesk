@@ -692,9 +692,23 @@ function spoolsPage() {
 function labelPage() {
   const params = new URLSearchParams(location.search);
   const ids = (params.get("ids") || "").split(",").map(Number).filter(Boolean);
+  let refillFilter = "all";
+  try { refillFilter = localStorage.getItem("label-refill-filter") || "all"; } catch (e) {}
   return {
     ids, queue: [], current: null, number: null, suggested: null, suggestion: null, packed: true, conflict: null,
-    reelConflict: null, reels: [], busy: false, loading: true, done: [], parked: [], saved: false,
+    reelConflict: null, reels: [], busy: false, loading: true, done: [], parked: [], saved: false, refillFilter,
+    refillFilters: [{ key: "all", label: "Alle" }, { key: "no_refill", label: "Ohne Refills" }, { key: "refill", label: "Nur Refills" }],
+    matchesFilter(s, key = this.refillFilter) {
+      if (key === "no_refill") return s.refill !== true;
+      if (key === "refill") return s.refill === true;
+      return true;
+    },
+    get visible() { return this.queue.filter((s) => this.matchesFilter(s)); },
+    filterCount(key) { return this.queue.filter((s) => this.matchesFilter(s, key)).length; },
+    setFilter(key) {
+      this.refillFilter = key;
+      try { localStorage.setItem("label-refill-filter", key); } catch (e) {}
+    },
     async init() {
       this.$watch("number", () => { this.conflict = null; this.reelConflict = null; });
       await this.loadQueue();
@@ -796,7 +810,7 @@ function labelPage() {
       this.selectNext();
     },
     selectNext() {
-      const next = this.queue.find((s) => !this.parked.includes(s.id));
+      const next = this.visible.find((s) => !this.parked.includes(s.id));
       if (next) this.select(next);
     },
     skip() { this.current = null; this.saved = false; },
