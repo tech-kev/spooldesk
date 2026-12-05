@@ -16,6 +16,7 @@ from websockets.asyncio.client import connect
 
 from ..spoolman import SpoolmanClient
 from .backoff import Backoff
+from .supervisor import LoopGuard
 
 log = logging.getLogger(__name__)
 
@@ -35,32 +36,33 @@ class FilamentWatcher:
         self.backoff = backoff or Backoff()
         self.online = False
         self._listeners: list[Callable] = []
-        self._task: asyncio.Task | None = None
         self._ws = None
         self._wake = asyncio.Event()
         self._stopping = False
+        self._guard = LoopGuard("spoolman-filament-ws", "Spoolman (Filamente)", self.run)
 
     def add_listener(self, callback: Callable) -> None:
         """callback(etype, filament) – async; für jedes Filament-Event."""
         self._listeners.append(callback)
 
     async def start(self) -> None:
-        self._task = asyncio.create_task(self.run(), name="spoolman-filament-ws")
+        self._stopping = False
+        self._guard.start()
 
     async def stop(self) -> None:
         self._stopping = True
         self._wake.set()
         if self._ws is not None:
-            await self._ws.close()
-        if self._task:
-            self._task.cancel()
             try:
-                await self._task
-            except (asyncio.CancelledError, Exception):
+                await asyncio.wait_for(self._ws.close(), 5)
+            except (asyncio.TimeoutError, Exception):  # noqa: BLE001
                 pass
+        await self._guard.stop()
 
     def reconnect_now(self) -> None:
         self.backoff.reset()
+        if self._guard.ensure():
+            return
         self._wake.set()
         if self._ws is not None:
             asyncio.create_task(self._ws.close())

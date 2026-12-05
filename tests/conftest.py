@@ -22,7 +22,8 @@ from app.spoolman import SpoolmanClient
 from tests.fakes import FakeFilaMan, FakeSpoolman
 
 FAST = WriteTimeouts(ack=1.0, tag_search=0.5, tag_margin=0.5, final=1.0, spoolman_sync=1.0,
-                     heartbeat_interval=0.2, heartbeat_timeout=0.8)
+                     heartbeat_interval=0.2, heartbeat_timeout=0.8, idle_wait=0.5, watchdog_interval=0.1,
+                     stall_after=30.0)
 
 
 class Env:

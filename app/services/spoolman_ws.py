@@ -15,6 +15,7 @@ from ..db import Database
 from ..events import EventBus
 from ..spoolman import SpoolmanClient, SpoolmanError
 from .backoff import Backoff
+from .supervisor import LoopGuard
 
 log = logging.getLogger(__name__)
 
@@ -43,8 +44,8 @@ class SpoolmanWatcher:
         self._wake = asyncio.Event()
         self._skip_wait = False
         self._ws = None
-        self._task: asyncio.Task | None = None
         self._stopping = False
+        self._guard = LoopGuard("spoolman-ws", "Spoolman", self.run, on_restart=self._on_loop_restart)
         self._waiters: list[tuple[int, Callable[[dict], bool], asyncio.Future]] = []
         self._listeners: list[Callable] = []
         self._measurement_listeners: list[Callable] = []
@@ -95,23 +96,29 @@ class SpoolmanWatcher:
     # --- Lebenszyklus --------------------------------------------------------
     async def start(self) -> None:
         self.snapshots = await self.db.load_snapshots()
-        self._task = asyncio.create_task(self.run(), name="spoolman-ws")
+        self._stopping = False
+        self._guard.start()
 
     async def stop(self) -> None:
         self._stopping = True
         self._wake.set()
         if self._ws is not None:
-            await self._ws.close()
-        if self._task:
-            self._task.cancel()
             try:
-                await self._task
-            except (asyncio.CancelledError, Exception):
+                await asyncio.wait_for(self._ws.close(), 5)
+            except (asyncio.TimeoutError, Exception):  # noqa: BLE001
                 pass
+        await self._guard.stop()
+
+    def _on_loop_restart(self) -> None:
+        self._ws = None
+        self.online = False
+        self._publish_status()
 
     def reconnect_now(self) -> None:
         """Sofort neu verbinden (z. B. nach URL-Änderung oder per Button)."""
         self.backoff.reset()
+        if self._guard.ensure():
+            return  # Schleife war beendet – der Neustart verbindet sofort
         self._skip_wait = True
         self._wake.set()
         if self._ws is not None:
@@ -130,30 +137,44 @@ class SpoolmanWatcher:
         self.bus.publish("spoolman_status", self.status())
 
     async def run(self) -> None:
+        """Verbindungsschleife; läuft unter dem LoopGuard, der sie neu startet, falls sie unerwartet endet."""
         while not self._stopping:
-            url = self.client.base_url
-            if not url:
-                self.last_error = "Keine Spoolman-URL konfiguriert"
-                self._publish_status()
-                await self._wait(None)
-                continue
             try:
-                async with self._connect(ws_url(url), open_timeout=8, ping_interval=20, ping_timeout=20,
-                                         close_timeout=3, max_size=None) as ws:
-                    self._ws = ws
-                    await self._on_connected()
-                    async for raw in ws:
-                        await self.handle_message(raw)
-                    raise ConnectionError("Verbindung von Spoolman geschlossen")
+                if not await self._connect_once():
+                    await self._wait(None)
+                    continue
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001 – jede Störung führt zum Reconnect
-                await self._on_disconnected(exc)
-            finally:
-                self._ws = None
+            except Exception:  # noqa: BLE001 – ein Fehler hier darf die Schleife nie beenden
+                log.exception("Spoolman: unerwarteter Fehler in der Verbindungsschleife")
             if self._stopping:
                 break
             await self._wait(self.backoff.next())
+
+    async def _connect_once(self) -> bool:
+        """Ein Verbindungsversuch samt Sitzung. False, wenn keine URL konfiguriert ist."""
+        url = self.client.base_url
+        if not url:
+            self.last_error = "Keine Spoolman-URL konfiguriert"
+            self._publish_status()
+            return False
+        conn = None
+        try:
+            async with self._connect(ws_url(url), open_timeout=8, ping_interval=20, ping_timeout=20,
+                                     close_timeout=3, max_size=None) as ws:
+                conn = self._ws = ws
+                await self._on_connected()
+                async for raw in ws:
+                    await self.handle_message(raw)
+                raise ConnectionError("Verbindung von Spoolman geschlossen")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 – jede Störung führt zum Reconnect
+            await self._on_disconnected(exc)
+        finally:
+            if self._ws is conn:  # nach einem Neustart durch den Wächter gehört _ws schon der neuen Schleife
+                self._ws = None
+        return True
 
     async def _wait(self, timeout: float | None) -> None:
         if self._skip_wait:

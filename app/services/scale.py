@@ -29,6 +29,7 @@ from ..db import Database
 from ..events import EventBus
 from ..spoolman import SpoolmanClient, SpoolmanError
 from .backoff import Backoff
+from .supervisor import LoopGuard
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +48,10 @@ class WriteTimeouts:
     spoolman_sync: float = 8.0
     heartbeat_interval: float = 10.0
     heartbeat_timeout: float = 25.0
+    idle_wait: float = 60.0          # ohne IP: so lange schlafen (Wecken per restart())
+    watchdog_interval: float = 15.0
+    stall_after: float = 180.0       # Verbindungsschleife so lange ohne Lebenszeichen → hängt, Neustart
+    offline_log_every: float = 3600.0  # "weiterhin nicht erreichbar" höchstens so oft auf INFO
 
 
 class ScaleError(Exception):
@@ -91,10 +96,12 @@ class ScaleService:
         self._wake = asyncio.Event()
         self._skip_wait = False
         self._ws = None
-        self._task: asyncio.Task | None = None
         self._stopping = False
         self._last_message = 0.0
+        self._offline_logged = 0.0
         self._tag_listeners: list[Callable] = []
+        self._guard = LoopGuard("scale-ws", "Waage", self.run, interval=self.t.watchdog_interval,
+                                stall_after=self.t.stall_after, on_restart=self._on_loop_restart)
 
     def add_tag_listener(self, callback: Callable) -> None:
         """callback(tag) – async; tag wie self.tag (state spool/unknown/empty/location)."""
@@ -109,22 +116,29 @@ class ScaleService:
 
     # --- Lebenszyklus --------------------------------------------------------
     async def start(self) -> None:
-        self._task = asyncio.create_task(self.run(), name="scale-ws")
+        self._stopping = False
+        self._guard.start()
 
     async def stop(self) -> None:
         self._stopping = True
         self._wake.set()
         if self._ws is not None:
-            await self._ws.close()
-        if self._task:
-            self._task.cancel()
             try:
-                await self._task
-            except (asyncio.CancelledError, Exception):
+                await asyncio.wait_for(self._ws.close(), 5)
+            except (asyncio.TimeoutError, Exception):  # noqa: BLE001
                 pass
+        await self._guard.stop()
+
+    def _on_loop_restart(self) -> None:
+        self._ws = None
+        self.online = False
+        self.tag = {"state": "none"}
+        self._publish_status()
 
     def reconnect_now(self) -> None:
         self.backoff.reset()
+        if self._guard.ensure():
+            return  # Schleife war tot oder hing – der Neustart verbindet sofort
         if not self.online:
             self._skip_wait = True
         self._wake.set()
@@ -132,6 +146,8 @@ class ScaleService:
     def restart(self) -> None:
         """Nach Änderung der IP: bestehende Verbindung schließen und neu verbinden."""
         self.backoff.reset()
+        if self._guard.ensure():
+            return
         self._skip_wait = True
         self._wake.set()
         if self._ws is not None:
@@ -156,28 +172,43 @@ class ScaleService:
         self.bus.publish("scale_status", self.status())
 
     async def run(self) -> None:
+        """Verbindungsschleife; läuft unter dem LoopGuard, der sie neu startet, falls sie endet oder hängt."""
         while not self._stopping:
-            ip = self.ip
-            if not ip:
-                self.last_error = "Keine Waagen-IP konfiguriert"
-                self._publish_status()
-                await self._wait(None)
-                continue
+            self._guard.touch()
             try:
-                async with self._connect(f"ws://{ip}/ws", open_timeout=5, ping_interval=None,
-                                         close_timeout=2, max_size=2 ** 20) as ws:
-                    self._ws = ws
-                    await self._on_connected()
-                    await self._session(ws)
+                if not await self._connect_once():
+                    await self._wait(self.t.idle_wait)
+                    continue
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001
-                await self._on_disconnected(exc)
-            finally:
-                self._ws = None
+            except Exception:  # noqa: BLE001 – ein Fehler hier darf die Schleife nie beenden
+                log.exception("Waage: unerwarteter Fehler in der Verbindungsschleife")
             if self._stopping:
                 break
             await self._wait(self.backoff.next())
+
+    async def _connect_once(self) -> bool:
+        """Ein Verbindungsversuch samt Sitzung. False, wenn keine IP konfiguriert ist."""
+        ip = self.ip
+        if not ip:
+            self.last_error = "Keine Waagen-IP konfiguriert"
+            self._publish_status()
+            return False
+        conn = None
+        try:
+            async with self._connect(f"ws://{ip}/ws", open_timeout=5, ping_interval=None,
+                                     close_timeout=2, max_size=2 ** 20) as ws:
+                conn = self._ws = ws
+                await self._on_connected()
+                await self._session(ws)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            await self._on_disconnected(exc)
+        finally:
+            if self._ws is conn:  # nach einem Neustart durch den Wächter gehört _ws schon der neuen Schleife
+                self._ws = None
+        return True
 
     async def _wait(self, timeout: float | None) -> None:
         if self._skip_wait:
@@ -200,11 +231,19 @@ class ScaleService:
 
     async def _on_disconnected(self, exc: Exception) -> None:
         message = str(exc) or exc.__class__.__name__
+        now = time.monotonic()
         if self.online:
             log.warning("Waagen-Verbindung verloren: %s", message)
+            self._offline_logged = now
             await self._history("disconnected", "Waagen-Verbindung verloren")
         elif self.backoff.failures == 0:
             log.info("Waage nicht erreichbar (%s) – vermutlich aus; versuche es im Hintergrund weiter", message)
+            self._offline_logged = now
+        elif now - self._offline_logged >= self.t.offline_log_every:
+            # Lebenszeichen im Log: zeigt, dass die Schleife noch versucht (sonst wäre Stille nicht von Stillstand
+            # zu unterscheiden)
+            log.info("Waage weiterhin nicht erreichbar (%s) – versuche es weiter", message)
+            self._offline_logged = now
         else:
             log.debug("Waage weiterhin nicht erreichbar: %s", message)
         self.online = False
@@ -216,6 +255,7 @@ class ScaleService:
         heartbeat = asyncio.create_task(self._heartbeat_loop(ws))
         try:
             while True:
+                self._guard.touch()
                 remaining = self.t.heartbeat_timeout - (time.monotonic() - self._last_message)
                 if remaining <= 0:
                     raise ConnectionError("Keine Antwort auf Heartbeat")
