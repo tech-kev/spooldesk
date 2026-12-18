@@ -222,6 +222,8 @@ class FakeFilaMan:
         self.removal_delay = removal_delay
         self.respond_heartbeat = respond_heartbeat
         self.patch_nfc = patch_nfc            # False: "geschrieben" melden, aber nfc_id nie an Spoolman schicken
+        self.respond_scale = True
+        self.tares = 0
         self.clients: set = set()
         self.received: list[dict] = []
         self.server = None
@@ -273,6 +275,12 @@ class FakeFilaMan:
                 if msg.get("type") == "heartbeat" and self.respond_heartbeat:
                     await ws.send(json.dumps({"type": "heartbeat", "freeHeap": 120, "bambu_connected": 0,
                                               "spoolman_connected": 1}))
+                elif msg.get("type") == "scale" and self.respond_scale:
+                    # website.cpp: Antwort per ws.textAll an alle Clients
+                    ok = msg.get("payload") == "tare"
+                    if ok:
+                        self.tares += 1
+                    await self.broadcast({"type": "scale", "payload": "success" if ok else "error"})
                 elif msg.get("type") == "writeNfcTag":
                     if self.busy:
                         continue  # Firmware: nur "NFC busy!" auf dem Display

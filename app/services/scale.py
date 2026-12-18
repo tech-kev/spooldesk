@@ -100,6 +100,7 @@ class ScaleService:
         self._last_message = 0.0
         self._offline_logged = 0.0
         self._tag_listeners: list[Callable] = []
+        self._tare: asyncio.Future | None = None
         self._guard = LoopGuard("scale-ws", "Waage", self.run, interval=self.t.watchdog_interval,
                                 stall_after=self.t.stall_after, on_restart=self._on_loop_restart)
 
@@ -303,6 +304,10 @@ class ScaleService:
                 self._publish_status()
         elif mtype == "writeNfcTag":
             self._on_write_result(msg.get("success"))
+        elif mtype == "scale":
+            # Antwort auf tare/calibrate/setAutoTare (an alle Clients, auch wenn ein anderer gefragt hat)
+            if self._tare is not None and not self._tare.done():
+                self._tare.set_result(msg.get("payload") == "success")
 
     async def _on_nfc_data(self, payload) -> None:
         if not isinstance(payload, dict):
@@ -555,6 +560,31 @@ class ScaleService:
                                         "diese Spule hat jetzt keinen Tag mehr", spool_id=other["id"],
                                         number=other.get("location") or None, label=logic.label_of(other))
         return released
+
+    # --- Tarieren ---------------------------------------------------------------
+    async def tare(self) -> dict:
+        """Waage auf 0 setzen. Firmware (website.cpp): ``{"type":"scale","payload":"tare"}`` setzt nur ein Flag,
+        antwortet sofort mit ``{"type":"scale","payload":"success"}``; die Scale-Loop tariert dann innerhalb
+        von ~2 s (Display „TARE Scale“)."""
+        if not self.online:
+            raise ScaleError("Waage ist offline – bitte einschalten und verbinden")
+        if self._write_lock.locked():
+            raise ScaleError("Gerade wird ein Tag geschrieben – bitte danach tarieren")
+        if self._tare is not None and not self._tare.done():
+            raise ScaleError("Tarieren läuft bereits")
+        self._tare = asyncio.get_running_loop().create_future()
+        try:
+            await self.send({"type": "scale", "payload": "tare"})
+            ok = await asyncio.wait_for(asyncio.shield(self._tare), self.t.ack)
+        except asyncio.TimeoutError:
+            raise ScaleError("Die Waage hat auf den Tarier-Befehl nicht geantwortet. Bitte erneut versuchen.") from None
+        finally:
+            self._tare = None
+        if not ok:
+            raise ScaleError("Die Waage meldet einen Fehler beim Tarieren")
+        log.info("Waage tariert")
+        await self._history("tare", "Waage tariert")
+        return {"ok": True}
 
     # --- Test -------------------------------------------------------------------
     async def test(self, ip: str) -> dict:

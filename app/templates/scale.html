@@ -18,6 +18,12 @@
         </template>
       </p>
     </div>
+    <template x-if="$store.status.scale.online">
+      <button type="button" class="btn btn-secondary btn-sm" @click="tare()" :disabled="taring || !!$store.status.scale.job"
+              title="Waage auf 0 g setzen (Waage muss leer sein)">
+        {{ icon("refresh", "size-5") }}<span x-text="taring ? 'Tariere …' : 'Tarieren'"></span>
+      </button>
+    </template>
     <template x-if="!$store.status.scale.online && $store.status.scale.ip">
       <button type="button" class="btn btn-primary btn-sm" @click="$store.status.connectScale()">{{ icon("plug", "size-5") }}Jetzt verbinden</button>
     </template>

@@ -326,6 +326,14 @@ async def scale_connect(request: Request):
     return ctx.scale.status()
 
 
+@router.post("/scale/tare")
+async def scale_tare(request: Request):
+    try:
+        return await ctx_of(request).scale.tare()
+    except ScaleError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 class TestBody(BaseModel):
     value: str | None = None
 

@@ -37,7 +37,8 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
   *Details*, dazu eine Zeile „Bestand Jade White: 1.870 g (1,9 Spulen)“ (rot mit „unter Mindestbestand“, gelb mit
   „bestellt“ – farbig nur bei Sorten im Stammsortiment). Bei unbekanntem oder leerem Tag: Angebot, ihn für eine Spule zu beschreiben oder ein *Refill auf eine
   Leerspule* zu setzen (Nummer eintippen). Liegt eine **freie Leerspule** auf, fragt die Startseite „welches Refill kommt
-  drauf?“ – siehe [Leerspulen](#leerspulen).
+  drauf?“ – siehe [Leerspulen](#leerspulen). Ist die Waage verbunden, setzt *Tarieren* sie auf 0 g (FilaMan-Befehl
+  `{"type":"scale","payload":"tare"}`, landet im Verlauf). Liegt dabei noch ein Tag auf, fragt SpoolDesk vorher nach.
 - **Spulen:** Liste mit Filter nach Zustand (*Alle aktiven*, *Unbeschriftet*, *Verpackt*, *Im Einsatz*, *Leerspulen*;
   archivierte leere Spulen werden nicht angezeigt – sie bleiben in Spoolman und im Verlauf) und Suche nach
   Nummer/Hersteller/Farbe, dazu die

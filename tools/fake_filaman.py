@@ -133,6 +133,12 @@ def main():
                 if msg.get("type") == "heartbeat":
                     await ws.send(json.dumps({"type": "heartbeat", "freeHeap": 112, "bambu_connected": 0,
                                               "spoolman_connected": 1}))
+                elif msg.get("type") == "scale":
+                    ok = msg.get("payload") == "tare"
+                    if ok:
+                        print("Tara")
+                        state["weight"] = 0
+                    await broadcast({"type": "scale", "payload": "success" if ok else "error"})
                 elif msg.get("type") == "writeNfcTag":
                     asyncio.create_task(write(args, msg["payload"]))
                 elif msg.get("type") == "_sim":

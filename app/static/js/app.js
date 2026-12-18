@@ -105,7 +105,7 @@ const ACTION_LABELS = {
   core_on: "Stammsortiment an", core_off: "Stammsortiment aus", min_changed: "Mindestbestand geändert",
   extra_changed: "Extrafelder geändert", low: "Unter Mindestbestand", notified: "Nachkauf gemeldet",
   ordered: "Als bestellt markiert", reopened: "Bestellung zurückgenommen", later: "Nachkauf: später",
-  done: "Nachkauf erledigt",
+  done: "Nachkauf erledigt", tare: "Waage tariert",
 };
 const HISTORY_KIND_LABELS = { stock: "Bestand", reorder: "Nachkauf", unpack: "Auspack-Frage" };
 function historyTitle(e) {
@@ -780,6 +780,25 @@ function scalePage() {
     fillReel() {
       const r = this.reel;
       return actions.fillReel({ number: r.number, reel_type: r.spulentyp, reel_type_label: r.spulentyp_label });
+    },
+    taring: false,
+    async tare() {
+      if (this.taring) return;
+      if (this.tag.state !== "none") {
+        // Mit Spule drauf tariert, wäre jedes spätere Gewicht um das Spulengewicht zu niedrig
+        const ok = await Alpine.store("confirm").ask({
+          title: "Waage wirklich tarieren?",
+          message: "Auf der Waage liegt noch ein Tag. Beim Tarieren muss die Waage leer sein, sonst stimmen alle folgenden Gewichte nicht.",
+          confirmText: "Trotzdem tarieren", danger: true,
+        });
+        if (!ok) return;
+      }
+      this.taring = true;
+      try {
+        await api("POST", "/api/scale/tare");
+        toast("Waage wird tariert – Display zeigt gleich 0 g", "success");
+      } catch (e) { toast(e.message, "error"); }
+      finally { this.taring = false; }
     },
     async writeForUnknown() {
       const s = await Alpine.store("picker").choose({
