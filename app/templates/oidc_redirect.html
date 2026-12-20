@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="de" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {# Same-Site-Navigation, damit das SameSite=Strict-Cookie wieder mitgeschickt wird (siehe routes/oidc.py) #}
+  <meta http-equiv="refresh" content="0;url={{ target }}">
+  <title>Weiterleitung · SpoolDesk</title>
+  <link rel="stylesheet" href="/static/css/app.css?v={{ asset_version }}">
+</head>
+<body class="grid min-h-dvh place-items-center bg-bg font-sans text-fg">
+  <p class="text-muted">Weiterleitung … <a class="underline" href="{{ target }}">weiter</a></p>
+</body>
+</html>

@@ -178,6 +178,33 @@
         </form>
       </section>
 
+      {# Login über Authentik #}
+      {% if oidc_enabled %}
+      <section class="card p-4" id="authentik">
+        <h2 class="mb-1 flex items-center gap-2 font-bold">{{ icon("key", "size-5") }}Login über Authentik</h2>
+        <p class="text-sm text-muted">Verbinde dein Konto mit Authentik, dann reicht der Button auf der Anmeldeseite. Das Passwort bleibt als Notfallzugang.</p>
+        {% if oidc_msg %}
+        <div class="mt-3 rounded-xl p-3 text-sm {{ 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' if oidc_msg[0] else 'bg-rose-500/10 text-rose-700 dark:text-rose-300' }}">{{ oidc_msg[1] }}</div>
+        {% endif %}
+        {% for ident in oidc_identities %}
+        <form method="post" action="/auth/oidc/unlink" class="mt-3 flex items-center gap-2 rounded-xl border border-line p-3">
+          <input type="hidden" name="issuer" value="{{ ident.issuer }}">
+          <input type="hidden" name="subject" value="{{ ident.subject }}">
+          <div class="min-w-0 flex-1 text-sm">
+            <p class="font-semibold">Verbunden</p>
+            <p class="truncate text-xs text-muted" title="{{ ident.subject }}">ID {{ ident.subject[:12] }}… · {{ ident.issuer }}</p>
+          </div>
+          <button class="btn btn-ghost btn-sm text-rose-500" onclick="return confirm('Verknüpfung mit Authentik trennen?')">Trennen</button>
+        </form>
+        {% endfor %}
+        {% if not oidc_identities %}
+        <form method="post" action="/auth/oidc/link" class="mt-3">
+          <button class="btn btn-primary w-full">Mit Authentik verbinden</button>
+        </form>
+        {% endif %}
+      </section>
+      {% endif %}
+
       {# Verlauf #}
       <section class="card p-4">
         <h2 class="mb-1 flex items-center gap-2 font-bold">{{ icon("history", "size-5") }}Verlauf</h2>

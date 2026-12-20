@@ -22,8 +22,8 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
 | ![Leerspule anlegen](screenshots/15-leerspule-anlegen.png) | ![Telegram](screenshots/16-telegram.png) | ![Bestand](screenshots/17-bestand.png) |
 | **Sorte (Detail)** | **Bestellung** | **Waage: Bestand der Sorte** |
 | ![Sorte](screenshots/19-sorte.png) | ![Bestellung](screenshots/20-bestellung.png) | ![Waage Bestand](screenshots/21-waage-bestand.png) |
-| **Spulen: Filterleiste** | **Einstellungen: Nachkauf** | |
-| ![Spulen-Filter](screenshots/22-spulen-filter.png) | ![Einstellungen Nachkauf](screenshots/24-einstellungen-nachkauf.png) | |
+| **Spulen: Filterleiste** | **Einstellungen: Nachkauf** | **Login mit Authentik** |
+| ![Spulen-Filter](screenshots/22-spulen-filter.png) | ![Einstellungen Nachkauf](screenshots/24-einstellungen-nachkauf.png) | ![Login mit Authentik](screenshots/25-login-authentik.png) |
 
 **Bestand am Desktop (Tabelle):**
 
@@ -417,6 +417,7 @@ und mit *Testen* prüfen.
 | `TZ` | `Europe/Berlin` | Zeitzone für Logs |
 | `PUID` / `PGID` | `1000` / `1000` | Benutzer, unter dem die App läuft (siehe Entscheidungen); `PUID=0` = als root |
 | `DATA_DIR` / `LOG_DIR` | `/app/data` / `/app/logs` | Pfade im Container |
+| `OIDC_*`, `APP_BASE_URL` | – | Login über Authentik, siehe [Login über Authentik](#login-über-authentik) |
 
 ### Lokal entwickeln
 
@@ -452,6 +453,88 @@ Alle Einstellungen liegen in SQLite (`/app/data/spooldesk.db`) und werden über 
 - **Passwort ändern** (meldet alle anderen Geräte ab), **Verlauf löschen** (mit Bestätigung).
 - **Alt-Daten übernehmen:** erscheint, wenn aktive Spulen den Ort „Verpackt“ haben (alte Konvention). Übernehmen setzt
   `verpackt=true` und leert den Ort, sodass die Spulen unter *Beschriften* auftauchen.
+
+## Login über Authentik
+
+Optionaler Login über Authentik (OpenID Connect) zusätzlich zum Passwort. Ab Werk aus (`OIDC_ENABLED=false`): kein
+Button, keine Routen.
+
+![Login mit Authentik](screenshots/25-login-authentik.png)
+
+**So funktioniert es**
+
+- Authorization Code Flow mit PKCE (S256), `state` und `nonce` über [Authlib](https://authlib.org/).
+- Der ID-Token wird vollständig geprüft: Signatur über JWKS (bei unbekannter `kid` werden die JWKS neu geladen),
+  `iss` = `OIDC_ISSUER`, `aud` = Client-ID, `exp`/`iat` mit 60 s Toleranz und `nonce`.
+- Discovery und JWKS lädt die App erst beim ersten Klick auf den Button und cacht sie 24 h. Ist Authentik nicht
+  erreichbar, startet die App trotzdem, der Passwort-Login geht und der Button zeigt eine Fehlermeldung. Beim nächsten
+  Klick versucht die App es erneut.
+- Zuordnung nur über `(issuer, sub)` in der Tabelle `oidc_identities`, **nie über die E-Mail**. SpoolDesk hat genau ein
+  Konto, für Verknüpfungen heißt es `admin`. Konten werden nie automatisch angelegt oder verknüpft. Ein unbekannter
+  `sub` bekommt „Kein Konto mit diesem Authentik-Login verknüpft. Bitte an den Admin wenden.“. Die Seite zeigt dazu
+  die Authentik-ID, damit man sie per CLI verknüpfen kann.
+- Nach dem Login gibt es eine eigene Server-Session wie beim Passwort-Login: neues Zufallstoken, Cookie `HttpOnly`,
+  `SameSite=Lax`, `Secure`, wenn `APP_BASE_URL` mit `https://` beginnt. Seiten, API und Live-Updates (`/api/events`)
+  akzeptieren sie genauso wie eine Passwort-Session. Tokens von Authentik landen nicht im Browser. Gespeichert wird nur
+  der ID-Token, und das nur bei `OIDC_RP_LOGOUT=true` (serverseitig, als `id_token_hint`).
+- **Warum `Lax` und nicht `Strict` wie beim Passwort:** Nach dem Rücksprung von Authentik (Cross-Site-Redirect)
+  schickt der Browser `Strict`-Cookies nicht mit. Das kurzlebige State-Cookie `spooldesk_oidc` (10 min) ist deshalb
+  ebenfalls `Lax`. `state`, `nonce` und PKCE-Verifier liegen serverseitig im Speicher, im Cookie steckt nur eine
+  signierte Markierung.
+
+**Variablen**
+
+| Variable | Standard | Zweck |
+|---|---|---|
+| `OIDC_ENABLED` | `false` | Schaltet Button und Routen frei |
+| `OIDC_ISSUER` | – | `https://auth.techkev.de/application/o/spooldesk/` |
+| `OIDC_CLIENT_ID` | – | aus Authentik |
+| `OIDC_CLIENT_SECRET` / `OIDC_CLIENT_SECRET_FILE` | – | confidential Client. Die Datei (Docker-Secret) hat Vorrang. Ohne Secret: public Client |
+| `OIDC_SCOPES` | `openid profile email` | `openid` wird immer ergänzt |
+| `OIDC_BUTTON_LABEL` | `Mit Authentik anmelden` | |
+| `OIDC_ALLOWED_GROUPS` | leer | optional, kommagetrennt: Login nur mit einer dieser Gruppen im `groups`-Claim (zusätzlich zur Bindung in Authentik) |
+| `OIDC_ONLY` | `false` | blendet das Passwortfeld aus (Notweg siehe unten) |
+| `OIDC_RP_LOGOUT` | `false` | Abmelden auch bei Authentik (`end_session_endpoint` mit `id_token_hint`, zurück auf `/login`). Ab Werk nur lokal, andere Apps bleiben angemeldet |
+| `APP_BASE_URL` | – | `https://spooldesk.techkev.de`. Daraus entsteht die `redirect_uri`. Ohne den Wert leitet die App sie aus der Anfrage ab, hinter NPM ist das falsch (`http://`, interne IP) |
+| `OIDC_AUTO_CREATE` | – | **nicht unterstützt**: Ein neues Konto wäre zwangsläufig das Admin-Konto. Ist der Wert gesetzt, ignoriert die App ihn und schreibt eine Warnung ins Log |
+
+Ist `OIDC_ENABLED=true`, aber `OIDC_ISSUER` oder `OIDC_CLIENT_ID` fehlt, bleibt der Login über Authentik aus und es
+steht ein Fehler im Log.
+
+- **Callback-URL:** `https://spooldesk.techkev.de/auth/oidc/callback` (Login-Start: `/auth/oidc/login`)
+- **Post-Logout-Redirect** (nur bei `OIDC_RP_LOGOUT=true`): `https://spooldesk.techkev.de/login`
+- **Benötigte Claims:** `sub`; `groups` nur bei `OIDC_ALLOWED_GROUPS`. Die E-Mail wird nicht benutzt, lokale Daten
+  werden nie aus dem Token übernommen.
+
+**Konten verknüpfen**
+
+Per CLI im Container. Die Authentik-Session kann das vorab erledigen, ohne dass sich jemand einloggen muss. Der
+Issuer kommt aus `OIDC_ISSUER`, sonst `--issuer`:
+
+```bash
+docker exec -u 1000 spooldesk python -m app.tools link-oidc admin <sub>     # verknüpfen
+docker exec -u 1000 spooldesk python -m app.tools unlink-oidc admin <sub>   # trennen
+docker exec -u 1000 spooldesk python -m app.tools list-oidc                 # anzeigen
+```
+
+`-u 1000` (= `PUID`) sorgt dafür, dass die SQLite-Dateien weiter dem App-Benutzer gehören. `<sub>` ist in Authentik die
+gehashte User-ID (64 Hex-Zeichen, z. B. in der Fehlermeldung nach einem Login-Versuch oder unter *Benutzer → Details*).
+
+Selbst verknüpfen: mit Passwort anmelden → *Einstellungen* → *Login über Authentik* → **Mit Authentik verbinden**. Dort
+lässt sich die Verknüpfung auch wieder trennen.
+
+**Notfallzugang**
+
+Der Passwort-Login bleibt immer nutzbar. Das Passwort liegt in Vaultwarden. Mit `OIDC_ONLY=true` ist das Passwortfeld
+ausgeblendet, `/login?local=1` zeigt es trotzdem an. Alternativ `OIDC_ONLY` zurücksetzen. Fällt Authentik aus, einfach
+mit Passwort anmelden.
+
+**Android und andere Apps**
+
+SpoolDesk ist eine Web-App ohne eigene native App. Kommt später eine dazu, läuft der Login über den Server: Die App
+öffnet `/auth/oidc/login` in einem Custom Tab (nie in einer WebView, sonst gehen Passkeys nicht), der Server erledigt
+den Flow mit seinem confidential Client und gibt der App einen einmaligen, kurzlebigen Code. Das Client-Secret kommt
+nie in die APK. Diesen Rücksprung (`?client=android`) gibt es noch nicht.
 
 ## Deployment
 
@@ -554,7 +637,8 @@ Persistente Daten: `data/` (SQLite: Einstellungen, Sessions, Verlauf, letzter Sp
   sondern bietet in den Einstellungen eine bestätigte Übernahme an.
 - **Login:** ein Benutzer, Argon2-Hash, serverseitige Sessions (nur SHA-256 des Tokens in der DB), Cookie
   `HttpOnly`, `SameSite=Strict`, 400 Tage gültig (Browser-Maximum). `Secure` ist aus, weil im LAN per HTTP
-  zugegriffen wird. Alle Seiten und API-Routen außer Login/Setup/Static/`/healthz` sind geschützt.
+  zugegriffen wird. Alle Seiten und API-Routen außer Login/Setup/Static/`/healthz` sind geschützt. Optional kommt der
+  Login über Authentik dazu (siehe [Login über Authentik](#login-über-authentik)). Seine Sessions tragen `method=oidc`.
 - **Container-Rechte:** Der Entrypoint startet als root, legt `/app/data` und `/app/logs` an, `chown`t sie auf
   `PUID:PGID` (Default 1000:1000) und startet die App dann per `setpriv` ohne Root-Rechte. Lässt sich der Ordner nicht
   übernehmen (z. B. Dateisystem ohne chown), läuft die App mit Warnung als root weiter – die gemounteten Host-Ordner
@@ -580,7 +664,10 @@ Persistente Daten: `data/` (SQLite: Einstellungen, Sessions, Verlauf, letzter Sp
 Abgedeckt: Zusammenführen der Extra-Felder (Merge- und Replace-Verhalten), Nächste-freie-Nummer-Logik und Konflikte,
 Schreib-Flow inkl. Wiederherstellen von `verpackt` nach `writeNfcTag success` (gegen einen Fake-FilaMan-WebSocket-
 Server, inkl. Busy, kein Tag, Verbindungs-Artefakt, doppelte UID), History-Diff und Quellen-Zuordnung, Reconnect von
-Waage und Spoolman (echte WebSocket-Server), Login/Setup/Schutz der Routen, Secrets, KI-Import (Zuordnung, Retry,
+Waage und Spoolman (echte WebSocket-Server), Login/Setup/Schutz der Routen, Login über Authentik gegen einen
+gemockten IdP (verknüpfter/unbekannter `sub`, falscher `state`/`nonce`/`aud`/`iss`, abgelaufener Token, falsche
+Signatur, Schlüssel-Rotation, Gruppen, Selbst-Verknüpfen, RP-Logout, `OIDC_ONLY`, ohne `OIDC_ENABLED`, Authentik
+nicht erreichbar, Session für `/api/events`, CLI `link-oidc`/`unlink-oidc`, Migration), Secrets, KI-Import (Zuordnung, Retry,
 keine doppelten Filamente), Inventur (alle drei Optionen inkl. Clamp und `reset_initial_weight`, Messungen nur von der
 Waage und nur während aktiver Inventur, letzte Messung zählt, Rückgängig, manuelles Bestätigen, Fortsetzen nach
 Neustart, PATCH-Payloads beim Übernehmen, Archivieren fehlender, Abbrechen mit/ohne Zurücksetzen, „anderweitig

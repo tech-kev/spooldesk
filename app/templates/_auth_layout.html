@@ -11,9 +11,12 @@
     {% if error %}
     <div class="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm font-medium text-rose-600 dark:text-rose-300">{{ error }}</div>
     {% endif %}
-    <form method="post" class="card grid gap-3 p-5">
+    {% block above %}{% endblock %}
+    {% if show_password is not defined or show_password %}
+    <form method="post" {% block form_attrs %}{% endblock %} class="card grid gap-3 p-5">
       {% block form %}{% endblock %}
     </form>
+    {% endif %}
   </div>
 </main>
 {% endblock %}

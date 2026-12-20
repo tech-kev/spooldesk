@@ -1,9 +1,21 @@
 {% extends "_auth_layout.html" %}
 {% block subtitle %}Bitte anmelden.{% endblock %}
+{% block form_attrs %}action="/login"{% endblock %}
+{% block above %}
+{% if oidc_subject %}
+<p class="-mt-2 mb-4 break-all text-center text-xs text-muted">Authentik-ID: <code>{{ oidc_subject }}</code></p>
+{% endif %}
+{% if oidc_enabled %}
+<a href="/auth/oidc/login" class="btn btn-primary h-14 w-full text-base">{{ oidc_label }}</a>
+{% if show_password %}
+<div class="my-5 flex items-center gap-3 text-xs text-muted"><span class="h-px flex-1 bg-line"></span>oder mit Passwort<span class="h-px flex-1 bg-line"></span></div>
+{% endif %}
+{% endif %}
+{% endblock %}
 {% block form %}
 <input type="text" name="username" value="spooldesk" autocomplete="username" class="hidden" aria-hidden="true">
 <label class="label" for="password">Passwort</label>
-<input id="password" name="password" type="password" class="input" autocomplete="current-password" required autofocus>
-<button class="btn btn-primary mt-2 h-14 text-base">Anmelden</button>
+<input id="password" name="password" type="password" class="input" autocomplete="current-password" required{% if not oidc_enabled %} autofocus{% endif %}>
+<button class="btn {{ 'btn-secondary' if oidc_enabled else 'btn-primary' }} mt-2 h-14 text-base">Anmelden</button>
 <p class="text-xs text-muted">Du bleibst auf diesem Gerät angemeldet, bis du dich abmeldest.</p>
 {% endblock %}

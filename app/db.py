@@ -1,4 +1,4 @@
-"""SQLite-Speicher: Settings, Sessions, Verlauf und letzter bekannter Spulenstand."""
+"""SQLite-Speicher: Settings, Sessions, OIDC-Verknüpfungen, Verlauf und letzter bekannter Spulenstand."""
 
 from __future__ import annotations
 
@@ -16,8 +16,17 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     created    REAL NOT NULL,
-    last_seen  REAL NOT NULL
+    last_seen  REAL NOT NULL,
+    method     TEXT NOT NULL DEFAULT 'password',  -- password | oidc
+    id_token   TEXT                               -- nur bei OIDC_RP_LOGOUT (id_token_hint)
 );
+CREATE TABLE IF NOT EXISTS oidc_identities (
+    user_id    TEXT NOT NULL,          -- lokales Konto (SpoolDesk hat nur eins: "admin")
+    issuer     TEXT NOT NULL,          -- immer mit abschließendem Slash
+    subject    TEXT NOT NULL,          -- "sub" aus dem ID-Token (Authentik: gehashte User-ID)
+    created_at REAL NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_oidc_identity ON oidc_identities(issuer, subject);
 CREATE TABLE IF NOT EXISTS history (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     ts        REAL NOT NULL,
@@ -107,6 +116,8 @@ MIGRATIONS = (
     ("telegram_prompt", "kind", "TEXT NOT NULL DEFAULT 'empty'"),
     ("telegram_prompt", "weight_before", "REAL"),
     ("history", "filament_id", "INTEGER"),
+    ("sessions", "method", "TEXT NOT NULL DEFAULT 'password'"),
+    ("sessions", "id_token", "TEXT"),
 )
 
 
@@ -181,9 +192,10 @@ class Database:
             )
 
     # --- Sessions ---------------------------------------------------------
-    async def add_session(self, token_hash: str) -> None:
+    async def add_session(self, token_hash: str, method: str = "password", id_token: str | None = None) -> None:
         now = time.time()
-        await self.execute("INSERT INTO sessions(token_hash, created, last_seen) VALUES(?, ?, ?)", (token_hash, now, now))
+        await self.execute("INSERT INTO sessions(token_hash, created, last_seen, method, id_token) VALUES(?, ?, ?, ?, ?)",
+                           (token_hash, now, now, method, id_token))
 
     async def get_session(self, token_hash: str) -> dict | None:
         return await self.fetchone("SELECT * FROM sessions WHERE token_hash = ?", (token_hash,))
@@ -199,6 +211,31 @@ class Database:
 
     async def prune_sessions(self, max_age: float) -> None:
         await self.execute("DELETE FROM sessions WHERE last_seen < ?", (time.time() - max_age,))
+
+    # --- OIDC-Verknüpfungen ---------------------------------------------------
+    async def get_oidc_identity(self, issuer: str, subject: str) -> dict | None:
+        return await self.fetchone("SELECT * FROM oidc_identities WHERE issuer = ? AND subject = ?", (issuer, subject))
+
+    async def list_oidc_identities(self, user_id: str | None = None) -> list[dict]:
+        if user_id is None:
+            return await self.fetchall("SELECT * FROM oidc_identities ORDER BY created_at")
+        return await self.fetchall("SELECT * FROM oidc_identities WHERE user_id = ? ORDER BY created_at", (user_id,))
+
+    async def add_oidc_identity(self, user_id: str, issuer: str, subject: str) -> bool:
+        """False, wenn (issuer, subject) schon verknüpft ist."""
+        async with self._lock:
+            cur = await self.conn.execute(
+                "INSERT OR IGNORE INTO oidc_identities(user_id, issuer, subject, created_at) VALUES(?, ?, ?, ?)",
+                (user_id, issuer, subject, time.time()))
+            await self.conn.commit()
+            return cur.rowcount == 1
+
+    async def delete_oidc_identity(self, user_id: str, issuer: str, subject: str) -> bool:
+        async with self._lock:
+            cur = await self.conn.execute(
+                "DELETE FROM oidc_identities WHERE user_id = ? AND issuer = ? AND subject = ?", (user_id, issuer, subject))
+            await self.conn.commit()
+            return cur.rowcount > 0
 
     # --- Snapshots ----------------------------------------------------------
     async def load_snapshots(self) -> dict[int, dict]:

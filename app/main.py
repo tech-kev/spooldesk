@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -10,11 +11,13 @@ from dataclasses import dataclass
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
 
 from . import auth, config, logic
 from .db import Database
 from .events import EventBus
 from .logging_setup import setup_logging
+from .oidc import CALLBACK_PATH, LOGIN_PATH, STATE_COOKIE, STATE_MAX_AGE, OIDCConfig, OIDCProvider
 from .services.filament_ws import FilamentWatcher
 from .services.inventory import InventoryService
 from .services.reels import ReelService
@@ -27,7 +30,8 @@ from .spoolman import SpoolmanClient
 
 log = logging.getLogger("spooldesk")
 
-PUBLIC_PREFIXES = ("/static/", "/login", "/setup", "/healthz", "/favicon.ico", "/manifest.webmanifest")
+PUBLIC_PREFIXES = ("/static/", "/login", "/setup", "/healthz", "/favicon.ico", "/manifest.webmanifest",
+                   LOGIN_PATH, CALLBACK_PATH)
 
 
 @dataclass
@@ -107,7 +111,7 @@ async def shutdown_context(ctx: Context) -> None:
     await ctx.db.close()
 
 
-def create_app(ctx_factory=None) -> FastAPI:
+def create_app(ctx_factory=None, oidc_config: OIDCConfig | None = None, oidc_transport=None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if ctx_factory is None:
@@ -125,6 +129,9 @@ def create_app(ctx_factory=None) -> FastAPI:
 
     app = FastAPI(title="SpoolDesk", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=config.STATIC_DIR), name="static")
+
+    oidc_cfg = oidc_config if oidc_config is not None else OIDCConfig.from_env()
+    app.state.oidc = OIDCProvider(oidc_cfg, transport=oidc_transport) if oidc_cfg.enabled else None
 
     touched: dict[str, float] = {}
 
@@ -158,6 +165,15 @@ def create_app(ctx_factory=None) -> FastAPI:
     from .routes import api, inventory_api, pages, stock_api
 
     app.include_router(pages.router)
+    if app.state.oidc is not None:
+        from .routes import oidc as oidc_routes
+
+        app.include_router(oidc_routes.router)
+        # Hält nur die signierte state-Markierung für den Umweg über Authentik (state/nonce/PKCE liegen im
+        # Speicher). SameSite=Lax, damit das Cookie beim Rücksprung von Authentik mitkommt. Ein zufälliger Schlüssel
+        # pro Prozess reicht: Nach einem Neustart muss man den Login höchstens einmal neu anstoßen.
+        app.add_middleware(SessionMiddleware, secret_key=secrets.token_urlsafe(32), session_cookie=STATE_COOKIE,
+                           max_age=STATE_MAX_AGE, same_site="lax", https_only=oidc_cfg.secure_cookies)
     app.include_router(api.router)
     app.include_router(inventory_api.router)
     app.include_router(stock_api.router)
