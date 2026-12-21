@@ -79,15 +79,21 @@
             <p class="truncate text-sm text-muted" x-text="spoolTitle($store.numberDlg.spool)"></p>
           </div>
         </div>
-        <label class="label mt-5" for="numberInput">Nummer (Vorschlag: <span x-text="$store.numberDlg.suggested"></span>)</label>
+        <label class="label mt-5" for="numberInput">Nummer<template x-if="$store.numberDlg.suggested"><span> (Vorschlag: <span x-text="$store.numberDlg.suggested"></span>)</span></template></label>
         <input id="numberInput" type="number" inputmode="numeric" min="1" class="input text-center text-3xl font-bold tabular-nums h-16"
                x-model.number="$store.numberDlg.number" @input="$store.numberDlg.numberChanged()" @keydown.enter="$store.numberDlg.save()">
         <template x-if="$store.numberDlg.suggestion">
           <div>
-            <p class="mt-2 rounded-xl bg-sky-500/10 px-3 py-2 text-sm text-sky-700 dark:text-sky-300" x-show="$store.numberDlg.suggestion.empty_reel">
-              Vorschlag ist die freie Leerspule #<span x-text="$store.numberDlg.suggestion.number"></span>
-              (<span x-text="$store.numberDlg.suggestion.reel_type_label"></span>) – Tag und Beutel liegen schon bereit.
+            <p class="mt-2 rounded-xl bg-sky-500/10 px-3 py-2 text-sm text-sky-700 dark:text-sky-300" x-show="$store.numberDlg.manual && !$store.numberDlg.matchedReel">
+              Refill: Nummer der Leerspule eingeben, auf die du es spulst.
+              <span class="block font-semibold" x-show="$store.numberDlg.number > 0">Nr. <span x-text="$store.numberDlg.number"></span> ist keine freie Leerspule.</span>
             </p>
+            <template x-if="$store.numberDlg.matchedReel">
+              <p class="mt-2 rounded-xl bg-sky-500/10 px-3 py-2 text-sm text-sky-700 dark:text-sky-300">
+                Freie Leerspule #<span x-text="$store.numberDlg.matchedReel.number"></span>
+                (<span x-text="$store.numberDlg.matchedReel.reel_type_label"></span>) – Tag und Beutel liegen schon bereit.
+              </p>
+            </template>
             <p class="mt-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300" x-show="$store.numberDlg.suggestion.warning" x-text="$store.numberDlg.suggestion.warning"></p>
           </div>
         </template>

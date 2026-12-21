@@ -45,8 +45,8 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
   gemeinsame Filterleiste (Hersteller, Material, alle Spool-Extrafelder) und je Spule „→ Bestand dieser Sorte“. Pro Spule
   *Auspacken*, *Tag schreiben*, *Nummer ändern*, *Archivieren* (zwei Wege, siehe unten) und *Details* mit Zeitleiste aus
   dem Verlauf. Oben steht die nächste freie Nummer und „Leerspulen frei: Standard 4, 12 · ABS/ASA 17“.
-- **Beschriften:** alle unbeschrifteten Spulen (Filter *Alle* / *Ohne Refills* / *Nur Refills*, wird im Browser gemerkt); Spule wählen → Nummer wird vorgeschlagen (Refill: passende freie
-  Leerspule, sonst die nächste normale Nummer; frei editierbar) → *Speichern & Tag schreiben* oder *Nur Nummer speichern*
+- **Beschriften:** alle unbeschrifteten Spulen (Filter *Alle* / *Ohne Refills* / *Nur Refills*, wird im Browser gemerkt); Spule wählen → Nummer wird vorgeschlagen (frei editierbar; bei
+  Refills bleibt das Feld leer: die Nummer der Leerspule wird abgetippt, damit eine verwechselte Spule auffällt) → *Speichern & Tag schreiben* oder *Nur Nummer speichern*
   (geht auch ohne Waage). Danach geht es automatisch mit der nächsten Spule weiter (Serienmodus). Ist die Nummer schon
   belegt, zeigt SpoolDesk die Spule an und bietet *alte Spule archivieren und Nummer übernehmen* an – nur nach
   Bestätigung. Button *Leerspule anlegen* für leer gekaufte Spulen.
@@ -124,7 +124,8 @@ Den Spulenzustand speichert ausschließlich Spoolman – SpoolDesk hat keine eig
   automatisch „höchste Nummer + 1“.
 - **Vorschlag je Spule** (`GET /api/next-number?spool_id=…`):
   - *Refill* (`refill=true`): kleinste freie Leerspule mit passendem Spulentyp. Gibt es keine, kommt die nächste normale
-    Nummer mit dem Hinweis „Keine freie Leerspule (Typ X) – Nummer N ist neu“.
+    Nummer mit dem Hinweis „Keine freie Leerspule (Typ X) – Nummer N ist neu“. Die UI trägt bei Refills nichts vor,
+    sondern zeigt nach der Eingabe an, ob die Nummer eine freie Leerspule ist.
   - *Mit Spule* (`refill=false`): nächste normale Nummer – nie eine Leerspule.
   - *Unbekannt* (Altbestand ohne `refill`): die UI fragt vorher „Refill oder mit Spule?“ und schreibt das Feld.
 - **Prüfung beim Speichern:** Ist die Nummer eine freie Leerspule und die Spule kein Refill oder vom falschen Typ, lehnt

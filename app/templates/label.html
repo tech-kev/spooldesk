@@ -41,16 +41,22 @@
           <input id="labelInput" type="number" inputmode="numeric" min="1" class="input h-16 flex-1 text-center text-4xl font-black tabular-nums" x-model.number="number">
           <button type="button" class="btn btn-secondary size-16 text-2xl" @click="number = (number || 0) + 1" aria-label="plus">+</button>
         </div>
-        <template x-if="suggestion && suggestion.empty_reel">
+        <template x-if="manual && !matchedReel">
           <p class="mt-2 rounded-xl bg-sky-500/10 px-3 py-2 text-sm text-sky-700 dark:text-sky-300">
-            Refill → freie Leerspule #<span x-text="suggestion.number"></span> (<span x-text="suggestion.reel_type_label"></span>):
+            Refill: Nummer der Leerspule eingeben, auf die du es spulst.
+            <template x-if="number > 0"><span class="block font-semibold">Nr. <span x-text="number"></span> ist keine freie Leerspule.</span></template>
+          </p>
+        </template>
+        <template x-if="matchedReel">
+          <p class="mt-2 rounded-xl bg-sky-500/10 px-3 py-2 text-sm text-sky-700 dark:text-sky-300">
+            Freie Leerspule #<span x-text="matchedReel.number"></span> (<span x-text="matchedReel.reel_type_label"></span>):
             Tag und Beutel liegen schon bereit, der Tag wird neu beschrieben.
           </p>
         </template>
         <template x-if="suggestion && suggestion.warning">
           <p class="mt-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300" x-text="suggestion.warning"></p>
         </template>
-        <p class="mt-2 text-xs text-muted" x-show="!(suggestion && suggestion.empty_reel && number === suggestion.number)">Diese Nummer auf Tag und Beutel schreiben.</p>
+        <p class="mt-2 text-xs text-muted" x-show="!matchedReel && !manual">Diese Nummer auf Tag und Beutel schreiben.</p>
 
         <label class="mt-4 flex items-center justify-between gap-3 rounded-xl border border-line bg-card2 px-4 py-3">
           <span><span class="font-semibold">Noch verpackt</span><span class="block text-xs text-muted">Tag kommt mit in den Karton</span></span>

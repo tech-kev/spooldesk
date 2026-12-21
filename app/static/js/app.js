@@ -285,6 +285,10 @@ const numbers = {
     }
     return { spool: s, suggestion: r.suggestion, reels: r.free_empty_reels, next: r.next_number };
   },
+  // Refills bekommen keinen Vorschlag: die Nummer steht auf der Leerspule und wird von Hand eingegeben, damit eine
+  // verwechselte Spule auffällt
+  manual(suggestion) { return !!(suggestion && suggestion.refill === true); },
+  reelFor(reels, number) { return (reels || []).find((r) => r.number === number) || null; },
   // POST /number; beantwortet "Refill oder mit Spule?" bei Bedarf und versucht es einmal erneut
   async post(s, body) {
     let r = await api("POST", `/api/spools/${s.id}/number`, body, { raw: true });
@@ -549,16 +553,23 @@ document.addEventListener("alpine:init", () => {
 
   Alpine.store("numberDlg", {
     open: false, spool: null, number: null, suggested: null, suggestion: null, packed: true, conflict: null,
-    reelConflict: null, busy: false, _resolve: null,
+    reelConflict: null, reels: [], busy: false, _resolve: null,
+    get manual() { return numbers.manual(this.suggestion); },
+    get matchedReel() { return numbers.reelFor(this.reels, this.number); },
     async show(s, { packed } = {}) {
       this.spool = s; this.conflict = null; this.reelConflict = null; this.suggestion = null; this.busy = false;
       this.packed = packed !== undefined ? packed : (s.has_packed_flag ? s.packed : true);
-      this.number = s.number; this.suggested = "…"; this.open = true;
+      this.number = s.number; this.suggested = "…"; this.reels = []; this.open = true;
       const promise = new Promise((resolve) => { this._resolve = resolve; });
       try {
         const r = await numbers.suggest(s);
-        this.spool = r.spool; this.suggestion = r.suggestion; this.suggested = r.suggestion.number;
-        if (!this.number) this.number = r.suggestion.number;
+        this.spool = r.spool; this.suggestion = r.suggestion; this.reels = r.reels || [];
+        if (numbers.manual(r.suggestion)) {
+          this.suggested = null;
+        } else {
+          this.suggested = r.suggestion.number;
+          if (!this.number) this.number = r.suggestion.number;
+        }
       } catch (e) { this.suggested = "?"; }
       return promise;
     },
@@ -893,6 +904,8 @@ function labelPage() {
       } catch (e) { toast(e.message, "error"); } finally { this.loading = false; }
     },
     get scaleOnline() { return Alpine.store("status").scale.online; },
+    get manual() { return numbers.manual(this.suggestion); },
+    get matchedReel() { return numbers.reelFor(this.reels, this.number); },
     async select(s) {
       this.current = s; this.conflict = null; this.reelConflict = null; this.saved = !!s.number;
       this.packed = s.has_packed_flag ? s.packed : true;
@@ -901,8 +914,10 @@ function labelPage() {
         const r = await numbers.suggest(s);
         if (this.current && this.current.id === s.id) {
           this.current = r.spool; this.suggestion = r.suggestion; this.reels = r.reels;
-          this.suggested = r.suggestion.number;
-          if (!this.number) this.number = r.suggestion.number;
+          if (!numbers.manual(r.suggestion)) {
+            this.suggested = r.suggestion.number;
+            if (!this.number) this.number = r.suggestion.number;
+          }
         }
       } catch (e) { toast(e.message, "error"); }
       this.$nextTick(() => { const el = document.getElementById("labelNumber"); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); });
