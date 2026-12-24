@@ -1,14 +1,13 @@
 # SpoolDesk
 
 Spulenverwaltung fürs Handy neben der Waage: SpoolDesk verbindet **[Spoolman](https://github.com/Donkie/Spoolman) 0.22.1**
-mit der Filamentwaage – entweder mit der [eigenen Firmware](#spooldesk-waage) oder mit
+mit der Filamentwaage – entweder mit der eigenen Firmware
+**[spooldesk-scale](https://github.com/tech-kev/spooldesk-scale)** ([mehr dazu](#spooldesk-waage)) oder mit
 **[FilaMan](https://github.com/ManuelW77/Filaman) 2.0.10**. Es zeigt live, welche Spule auf der
 Waage liegt, vergibt Nummern für Tags und Beutel, verwaltet wiederverwendbare Leerspulen für Refills, ordnet NFC-Tags zu,
 legt neue Spulen per KI aus Rechnungen und Fotos an, fragt per Telegram nach, wenn eine Spule beim Wiegen fast leer ist
 oder eine als verpackt markierte Spule gewogen wurde, zeigt den Bestand je Sorte, meldet Nachkäufe für das
 Stammsortiment und protokolliert jede Änderung.
-
-Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-tools) (archiviert).
 
 | Waage | Spulen | Details & Zeitleiste |
 |---|---|---|
@@ -392,7 +391,8 @@ Ohne Waage testen: `python tools/fake_filaman.py sim read <spool-id> --weight <b
 
 ## SpoolDesk-Waage
 
-Eigene Firmware für dieselbe Hardware (ESP32, PN532, HX711, SSD1306). Die Waage meldet nur Tag-UID und Gewicht, alles
+Eigene Firmware für dieselbe Hardware (ESP32, PN532, HX711, SSD1306). Quellcode, Verdrahtung und Protokoll:
+**[tech-kev/spooldesk-scale](https://github.com/tech-kev/spooldesk-scale)**. Die Waage meldet nur Tag-UID und Gewicht, alles
 andere macht SpoolDesk. Ist keine Waage gekoppelt, arbeitet SpoolDesk wie bisher mit FilaMan.
 
 | Wiegen | Neuer Tag | Einstellungen |
