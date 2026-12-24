@@ -207,6 +207,35 @@ class InventoryService:
             "initial_was_reset = ?, changed_elsewhere = 0, updated = ? WHERE inventory_id = ? AND spool_id = ?",
             (float(measured), now, int(inv.initial_was_reset(item["before"], after)), now,
              self.active["id"], spool_id))
+        await self._show_measured(spool_id, again, now)
+
+    async def record_direct(self, spool: dict, gross: float) -> bool:
+        """Messung der SpoolDesk-Waage: landet nur in der Inventur, Spoolman bleibt bis zum Übernehmen unverändert.
+        False = hier nicht zuständig (keine Inventur, schon ausgewertet oder Spule archiviert)."""
+        if not self.active or self._applying or self.active.get("phase") == "result" or spool.get("archived"):
+            return False
+        spool_id = int(spool["id"])
+        item = await self.item(spool_id) or await self._add_item(spool)
+        if item["state"] == inv.STATE_ARCHIVED:
+            return False
+        again = item["state"] != inv.STATE_OPEN
+        now = time.time()
+        net = max(0.0, float(gross) - (inv.effective_spool_weight(spool) or 0.0))
+        await self.db.execute(
+            "UPDATE inventory_item SET state = 'weighed', measured_remaining = ?, measured_at = ?, method = ?, "
+            "initial_was_reset = 0, changed_elsewhere = 0, updated = ? WHERE inventory_id = ? AND spool_id = ?",
+            (net, now, inv.METHOD_DIRECT, now, self.active["id"], spool_id))
+        await self._show_measured(spool_id, again, now)
+        return True
+
+    async def _add_item(self, spool: dict) -> dict:
+        """Seit dem Start neu angelegte Spule mit aufnehmen."""
+        await self.db.execute(
+            "INSERT OR IGNORE INTO inventory_item(inventory_id, spool_id, before, state) VALUES(?, ?, ?, 'open')",
+            (self.active["id"], int(spool["id"]), json.dumps(inv.snapshot_before(spool))))
+        return await self.item(int(spool["id"]))
+
+    async def _show_measured(self, spool_id: int, again: bool, now: float) -> None:
         item = await self.item(spool_id)
         self._cancel_timeout()
         self.card = {"phase": "measured", "spool": item_view(item), "ts": now, "overwritten": again,
@@ -234,11 +263,7 @@ class InventoryService:
                     await self._problem(inv.EVENT_ARCHIVED_SPOOL, str(spool_id), logic.label_of(spool),
                                         number=spool.get("location"))
                     return
-                # Seit Start neu angelegte Spule → mit aufnehmen
-                await self.db.execute(
-                    "INSERT OR IGNORE INTO inventory_item(inventory_id, spool_id, before, state) VALUES(?, ?, ?, 'open')",
-                    (self.active["id"], spool_id, json.dumps(inv.snapshot_before(spool))))
-                item = await self.item(spool_id)
+                item = await self._add_item(spool)
             if item["state"] == inv.STATE_ARCHIVED:
                 await self._problem(inv.EVENT_ARCHIVED_SPOOL, str(spool_id), item["before"].get("label"),
                                     number=item["before"].get("location"))
@@ -516,7 +541,7 @@ class InventoryService:
                 self._applying = True
                 try:
                     for item in await self.items():
-                        if item["state"] != inv.STATE_WEIGHED:
+                        if item["state"] != inv.STATE_WEIGHED or item["method"] == inv.METHOD_DIRECT:
                             continue
                         try:
                             await self.spoolman.patch_spool(item["spool_id"], inv.reset_payload(item["before"]))

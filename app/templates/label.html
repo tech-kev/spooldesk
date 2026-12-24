@@ -50,7 +50,7 @@
         <template x-if="matchedReel">
           <p class="mt-2 rounded-xl bg-sky-500/10 px-3 py-2 text-sm text-sky-700 dark:text-sky-300">
             Freie Leerspule #<span x-text="matchedReel.number"></span> (<span x-text="matchedReel.reel_type_label"></span>):
-            Tag und Beutel liegen schon bereit, der Tag wird neu beschrieben.
+            Tag und Beutel liegen schon bereit, der Tag wird neu zugeordnet.
           </p>
         </template>
         <template x-if="suggestion && suggestion.warning">
@@ -85,9 +85,9 @@
 
         <div class="mt-5 grid gap-2">
           <button type="button" class="btn btn-primary h-14 text-base" :disabled="busy || !(number > 0) || !scaleOnline" @click="save(true)">
-            {{ icon("nfc") }}Speichern &amp; Tag schreiben
+            {{ icon("nfc") }}Speichern &amp; Tag zuordnen
           </button>
-          <p class="text-center text-xs text-amber-500" x-show="!scaleOnline">Waage offline – Tag schreiben nicht möglich. Nummer kannst du trotzdem speichern.</p>
+          <p class="text-center text-xs text-amber-500" x-show="!scaleOnline">Waage offline – Tag zuordnen nicht möglich. Nummer kannst du trotzdem speichern.</p>
           <button type="button" class="btn btn-secondary" :disabled="busy || !(number > 0)" @click="save(false)">
             {{ icon("check", "size-5") }}<span x-text="saved ? 'Ohne Tag weiter' : 'Nur Nummer speichern'"></span>
           </button>

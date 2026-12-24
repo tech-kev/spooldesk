@@ -30,7 +30,7 @@
 </template>
 {% endmacro %}
 {% block content %}
-<div x-data="Object.assign(settingsPage(), {
+<div x-data="mergePage(settingsPage(), {
   testSpoolmanText() { const t = this.tests.spoolman; return t.ok ? 'Verbunden – Spoolman ' + t.version + (t.warning ? ' · ' + t.warning : '') : t.error; },
   testScaleText() { const t = this.tests.scale; return t.ok ? 'FilaMan antwortet' + (t.heartbeat && t.heartbeat.freeHeap !== undefined ? ' · freier Speicher ' + t.heartbeat.freeHeap + ' KB' : '') + (t.heartbeat && t.heartbeat.spoolman_connected !== undefined ? ' · FilaMan↔Spoolman ' + (t.heartbeat.spoolman_connected ? 'ok' : 'getrennt') : '') : t.error; }
 })" x-cloak class="space-y-4">
@@ -60,8 +60,57 @@
       </section>
 
       {# Waage #}
+      <template x-if="dev.mode === 'device'">
+        <section class="card space-y-4 p-4">
+          <h2 class="flex items-center gap-2 font-bold">{{ icon("scale", "size-5") }}Waage
+            <span class="ml-auto text-sm font-semibold" :class="dev.online ? 'text-emerald-500' : 'text-muted'" x-text="dev.online ? 'verbunden' : 'aus'"></span></h2>
+
+          {# Firmware #}
+          <div class="rounded-xl border border-line bg-card2 p-3 text-sm" x-show="dev.firmware.newer || dev.update">
+            <p class="font-semibold" x-show="dev.firmware.newer && !updateRunning()">Update verfügbar: <span x-text="dev.firmware.installed + ' → ' + dev.firmware.bundled"></span></p>
+            <p x-show="dev.update" :class="dev.update && dev.update.state === 'error' ? 'text-rose-500' : 'text-muted'" x-text="updateText()"></p>
+            <div class="mt-2 h-2 overflow-hidden rounded-full bg-line" x-show="updateRunning()">
+              <div class="h-full bg-accent transition-all" :style="'width:' + (dev.update ? dev.update.pct : 0) + '%'"></div>
+            </div>
+            <button type="button" class="btn btn-primary mt-3 w-full" x-show="dev.firmware.newer && !updateRunning()" @click="updateScale()" :disabled="scaleBusy || !dev.online">{{ icon("refresh", "size-5") }}Waage aktualisieren</button>
+          </div>
+
+          <dl class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm" x-show="dev.online">
+            <template x-for="[k, v] in diagnosis()" :key="k"><div><dt class="text-xs text-muted" x-text="k"></dt><dd class="font-semibold" x-text="v"></dd></div></template>
+          </dl>
+          <p class="text-sm text-muted" x-show="!dev.online">Einschalten genügt, die Waage verbindet sich von selbst.</p>
+
+          {# Kalibrieren #}
+          <div class="space-y-3 rounded-xl border border-line p-3" x-show="cal.step > 0">
+            <p class="font-semibold" x-text="cal.step === 1 ? '1. Waage komplett leeren' : '2. Bekanntes Gewicht auflegen'"></p>
+            <div x-show="cal.step === 2">
+              <label class="label" for="calGrams">Gewicht in Gramm</label>
+              <input id="calGrams" class="input" inputmode="decimal" x-model="cal.grams">
+              <p class="mt-1 text-xs text-muted">Am genauesten mit 500 bis 1500 g, z. B. einem auf der Küchenwaage gewogenen Gegenstand.</p>
+            </div>
+            <p class="text-sm tabular-nums text-muted">Aktuell: <b x-text="dev.weight ? dev.weight.g + ' g' : '–'"></b></p>
+            <p class="text-sm text-rose-500" x-show="cal.error" x-text="cal.error"></p>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" class="btn btn-secondary" @click="cal.step = 0" :disabled="cal.busy">Abbrechen</button>
+              <button type="button" class="btn btn-primary" @click="calNext()" :disabled="cal.busy || !dev.online" x-text="cal.busy ? 'Moment …' : (cal.step === 1 ? 'Ist leer' : 'Kalibrieren')"></button>
+            </div>
+          </div>
+
+          <label class="flex items-center justify-between gap-3 rounded-xl border border-line bg-card2 px-4 py-3" x-show="dev.online">
+            <span><span class="font-semibold">Nullpunkt automatisch nachführen</span><span class="block text-xs text-muted">Gleicht kleine Abweichungen aus, solange die Waage leer ist.</span></span>
+            <button type="button" class="toggle" :class="dev.device.auto_zero && 'toggle-on'" @click="toggleAutoZero()" :disabled="scaleBusy"><span class="toggle-knob"></span></button>
+          </label>
+          <div class="grid grid-cols-2 gap-2" x-show="dev.online && !cal.step">
+            <button type="button" class="btn btn-secondary" @click="cal = { step: 1, grams: cal.grams, busy: false, error: '' }">Kalibrieren</button>
+            <button type="button" class="btn btn-secondary" @click="rebootScale()" :disabled="scaleBusy">Neu starten</button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm w-full text-rose-500" @click="unpair()" :disabled="scaleBusy">Kopplung aufheben</button>
+        </section>
+      </template>
+      <template x-if="dev.mode !== 'device'">
+        <div class="space-y-4">
       <section class="card p-4">
-        <h2 class="mb-3 flex items-center gap-2 font-bold">{{ icon("scale", "size-5") }}FilaMan-Waage
+        <h2 class="mb-3 flex items-center gap-2 font-bold">{{ icon("scale", "size-5") }}Waage
           <span class="dot ml-auto" :class="$store.status.scale.online ? 'bg-emerald-500' : 'bg-rose-500'"></span></h2>
         <label class="label" for="scaleIp">IP-Adresse</label>
         <input id="scaleIp" class="input" inputmode="decimal" placeholder="192.168.x.x" x-model="form.scale_ip">
@@ -73,6 +122,46 @@
         </div>
         {{ testresult("scale") }}
       </section>
+          <section class="card space-y-3 p-4">
+            <h2 class="flex items-center gap-2 font-bold">{{ icon("plug", "size-5") }}SpoolDesk-Waage koppeln</h2>
+            <template x-if="!pair.open">
+              <div class="space-y-3">
+                <p class="text-sm text-muted">Mit der eigenen Firmware erkennt die Waage Tags nur noch, statt sie zu beschreiben. Gewicht, Tarieren und Updates laufen direkt über SpoolDesk.</p>
+                <ol class="list-decimal space-y-1 pl-5 text-sm text-muted">
+                  <li><a class="font-semibold text-accent" href="/api/scale/firmware">Firmware herunterladen</a></li>
+                  <li>Auf der <a class="font-semibold text-accent" :href="'http://' + s.scale_ip + '/upgrade'" target="_blank" rel="noopener">Upgrade-Seite der Waage</a> hochladen. WLAN und Kalibrierung bleiben erhalten.</li>
+                  <li>Warten, bis das Display einen Code zeigt, dann koppeln.</li>
+                </ol>
+                <button type="button" class="btn btn-primary w-full" @click="openPair()">Koppeln</button>
+              </div>
+            </template>
+            <template x-if="pair.open">
+              <form class="space-y-3" @submit.prevent="pairNext()">
+                <div x-show="pair.step === 1">
+                  <label class="label" for="pairIp">IP-Adresse vom Display</label>
+                  <input id="pairIp" class="input" placeholder="192.168.x.x" x-model="pair.ip">
+                </div>
+                <div class="space-y-3" x-show="pair.step === 2">
+                  <div>
+                    <label class="label" for="pairCode">Code vom Display</label>
+                    <input id="pairCode" class="input text-center text-2xl font-black tracking-[0.3em]" inputmode="numeric" maxlength="6" autocomplete="off" x-model="pair.code">
+                  </div>
+                  <div>
+                    <label class="label" for="pairUrl">Adresse von SpoolDesk im Heimnetz</label>
+                    <input id="pairUrl" class="input" inputmode="url" placeholder="http://192.168.x.x:8218" x-model="pair.url">
+                    <p class="mt-1 text-xs text-muted">Hierhin verbindet sich die Waage. Mit http:// und IP-Adresse.</p>
+                  </div>
+                </div>
+                <p class="text-sm text-rose-500" x-show="pair.error" x-text="pair.error"></p>
+                <div class="grid grid-cols-2 gap-2">
+                  <button type="button" class="btn btn-secondary" @click="pair.open = false">Abbrechen</button>
+                  <button type="submit" class="btn btn-primary" :disabled="pair.busy" x-text="pair.busy ? 'Moment …' : (pair.step === 1 ? 'Weiter' : 'Koppeln')"></button>
+                </div>
+              </form>
+            </template>
+          </section>
+        </div>
+      </template>
 
       {# KI-Import #}
       <section class="card space-y-3 p-4">

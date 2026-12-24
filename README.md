@@ -1,8 +1,9 @@
 # SpoolDesk
 
 Spulenverwaltung fürs Handy neben der Waage: SpoolDesk verbindet **[Spoolman](https://github.com/Donkie/Spoolman) 0.22.1**
-mit der **[FilaMan](https://github.com/ManuelW77/Filaman)-Waage (Firmware 2.0.10)**. Es zeigt live, welche Spule auf der
-Waage liegt, vergibt Nummern für Tags und Beutel, verwaltet wiederverwendbare Leerspulen für Refills, schreibt NFC-Tags,
+mit der Filamentwaage – entweder mit der [eigenen Firmware](#spooldesk-waage) oder mit
+**[FilaMan](https://github.com/ManuelW77/Filaman) 2.0.10**. Es zeigt live, welche Spule auf der
+Waage liegt, vergibt Nummern für Tags und Beutel, verwaltet wiederverwendbare Leerspulen für Refills, ordnet NFC-Tags zu,
 legt neue Spulen per KI aus Rechnungen und Fotos an, fragt per Telegram nach, wenn eine Spule beim Wiegen fast leer ist
 oder eine als verpackt markierte Spule gewogen wurde, zeigt den Bestand je Sorte, meldet Nachkäufe für das
 Stammsortiment und protokolliert jede Änderung.
@@ -12,7 +13,7 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
 | Waage | Spulen | Details & Zeitleiste |
 |---|---|---|
 | ![Waage](screenshots/02-waage.png) | ![Spulen](screenshots/03-spulen.png) | ![Details](screenshots/04-details.png) |
-| **Beschriften** | **Tag schreiben** | **KI-Import** |
+| **Beschriften** | **Tag zuordnen** | **KI-Import** |
 | ![Beschriften](screenshots/05-beschriften.png) | ![Tag schreiben](screenshots/06-tag-schreiben.png) | ![Import](screenshots/07-import.png) |
 | **Verlauf** | **Einstellungen** | **Erster Start** |
 | ![Verlauf](screenshots/08-verlauf.png) | ![Einstellungen](screenshots/09-einstellungen.png) | ![Setup](screenshots/01-setup.png) |
@@ -33,9 +34,9 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
 
 - **Waage (Startseite):** Verbindungsstatus und die aufliegende Spule live (Nummer, Hersteller, Material, Farbe als
   großes Farbfeld, Restgewicht aus Spoolman – wird nach dem Lesen automatisch nachgeladen, sobald FilaMan das Gewicht
-  geschickt hat). Aktionen je nach Zustand: *Auspacken*, *Nummer vergeben*, *Tag neu schreiben*, *Archivieren*,
+  geschickt hat). Aktionen je nach Zustand: *Auspacken*, *Nummer vergeben*, *Anderer Tag*, *Archivieren*,
   *Details*, dazu eine Zeile „Bestand Jade White: 1.870 g (1,9 Spulen)“ (rot mit „unter Mindestbestand“, gelb mit
-  „bestellt“ – farbig nur bei Sorten im Stammsortiment). Bei unbekanntem oder leerem Tag: Angebot, ihn für eine Spule zu beschreiben oder ein *Refill auf eine
+  „bestellt“ – farbig nur bei Sorten im Stammsortiment). Bei unbekanntem oder leerem Tag: Angebot, ihn einer Spule zuzuordnen oder ein *Refill auf eine
   Leerspule* zu setzen (Nummer eintippen). Liegt eine **freie Leerspule** auf, fragt die Startseite „welches Refill kommt
   drauf?“ – siehe [Leerspulen](#leerspulen). Ist die Waage verbunden, setzt *Tarieren* sie auf 0 g (FilaMan-Befehl
   `{"type":"scale","payload":"tare"}`, landet im Verlauf). Liegt dabei noch ein Tag auf, fragt SpoolDesk vorher nach.
@@ -43,10 +44,10 @@ Nachfolger von [tech-kev/spoolman-tools](https://github.com/tech-kev/spoolman-to
   archivierte leere Spulen werden nicht angezeigt – sie bleiben in Spoolman und im Verlauf) und Suche nach
   Nummer/Hersteller/Farbe, dazu die
   gemeinsame Filterleiste (Hersteller, Material, alle Spool-Extrafelder) und je Spule „→ Bestand dieser Sorte“. Pro Spule
-  *Auspacken*, *Tag schreiben*, *Nummer ändern*, *Archivieren* (zwei Wege, siehe unten) und *Details* mit Zeitleiste aus
+  *Auspacken*, *Tag zuordnen*, *Nummer ändern*, *Archivieren* (zwei Wege, siehe unten) und *Details* mit Zeitleiste aus
   dem Verlauf. Oben steht die nächste freie Nummer und „Leerspulen frei: Standard 4, 12 · ABS/ASA 17“.
 - **Beschriften:** alle unbeschrifteten Spulen (Filter *Alle* / *Ohne Refills* / *Nur Refills*, wird im Browser gemerkt); Spule wählen → Nummer wird vorgeschlagen (frei editierbar; bei
-  Refills bleibt das Feld leer: die Nummer der Leerspule wird abgetippt, damit eine verwechselte Spule auffällt) → *Speichern & Tag schreiben* oder *Nur Nummer speichern*
+  Refills bleibt das Feld leer: die Nummer der Leerspule wird abgetippt, damit eine verwechselte Spule auffällt) → *Speichern & Tag zuordnen* oder *Nur Nummer speichern*
   (geht auch ohne Waage). Danach geht es automatisch mit der nächsten Spule weiter (Serienmodus). Ist die Nummer schon
   belegt, zeigt SpoolDesk die Spule an und bietet *alte Spule archivieren und Nummer übernehmen* an – nur nach
   Bestätigung. Button *Leerspule anlegen* für leer gekaufte Spulen.
@@ -158,7 +159,7 @@ ABS/ASA-Refills.
   und Herkunft („leer gekauft“ oder das bisherige Filament). *Leerspule auflösen* (z. B. kaputt oder verschenkt) setzt
   nach Bestätigung `leerspule=false`, die Nummer ist dann frei.
 - **Leer gekaufte Spulen anlegen** (Mehr → *Leerspule anlegen* oder Button auf *Beschriften*): Spulentyp wählen →
-  vorgeschlagene Nummer (nächste normale) prüfen → *Speichern & Tag schreiben* oder *Nur Nummer speichern* → *Noch eine
+  vorgeschlagene Nummer (nächste normale) prüfen → *Speichern & Tag zuordnen* oder *Nur Nummer speichern* → *Noch eine
   Leerspule* (gleicher Typ) oder *Fertig*. Nummern aktiver Spulen und freier Leerspulen werden abgelehnt.
   Technik: Spoolman verlangt eine `filament_id`, deshalb legt SpoolDesk einmalig das Platzhalter-Filament
   „Leerspule (SpoolDesk)“ an (Dichte 1,24, Durchmesser 1,75, ohne Hersteller, Material und Farbe) und merkt sich seine
@@ -389,6 +390,36 @@ verwerfen.
 Ohne Waage testen: `python tools/fake_filaman.py sim read <spool-id> --weight <brutto>` (Tag + Messung),
 `sim read <id>` (nur Tag → orange), `sim empty` / `sim unknown` (rot).
 
+## SpoolDesk-Waage
+
+Eigene Firmware für dieselbe Hardware (ESP32, PN532, HX711, SSD1306). Die Waage meldet nur Tag-UID und Gewicht, alles
+andere macht SpoolDesk. Ist keine Waage gekoppelt, arbeitet SpoolDesk wie bisher mit FilaMan.
+
+| Wiegen | Neuer Tag | Einstellungen |
+|---|---|---|
+| ![Waage](screenshots/26-spooldesk-waage.png) | ![Neuer Tag](screenshots/27-neuer-tag.png) | ![Einstellungen](screenshots/28-waage-einstellungen.png) |
+
+**Was anders ist als mit FilaMan**
+
+- **Tags werden nicht mehr beschrieben.** Zuordnen heißt: Die UID steht als `nfc_id` an der Spule. Vorhandene Tags
+  funktionieren sofort weiter. Gehört ein Tag schon einer anderen Spule, fragt SpoolDesk nach.
+- **Neuer Tag auf der Waage:** Die Startseite fragt gleich, zu welcher Spule er gehört. Das Gewicht wird danach mit gebucht.
+- **Live-Gewicht** auf der Startseite, auch ohne Tag für eine Spule übernehmbar.
+- **Keine verlorenen Messungen:** Die Waage wiederholt jede Messung, bis sie in Spoolman steht (bis zu 30 Minuten).
+- **Inventur:** Messungen landen nur in der Inventur. Spoolman ändert sich erst beim Übernehmen, nach Abzug des Beutels.
+- **Tarieren, Kalibrieren, Zustand und Updates** laufen über Einstellungen → Waage.
+
+**Umstieg von FilaMan** (Einstellungen → „SpoolDesk-Waage koppeln“): Firmware herunterladen, auf der Upgrade-Seite der
+Waage hochladen, Code vom Display eintippen. WLAN und Kalibrierung bleiben erhalten. Als Adresse braucht die Waage
+SpoolDesk im Heimnetz mit `http://` und IP, nicht die öffentliche Domain.
+
+**Updates:** Die passende Firmware liegt SpoolDesk bei (`app/firmware/`). Ist sie neuer als die auf der Waage, erscheint
+*Waage aktualisieren*. Meldet sich die neue Version nicht innerhalb von 10 Minuten, startet die Waage wieder die alte.
+
+**Technik:** Die Waage verbindet sich per WebSocket zu `/device/ws`. `/device/` braucht keinen Login, dafür das Token aus
+dem Koppeln (gespeichert ist nur sein SHA-256). Weil `nfc_id` beim Archivieren geleert wird, merkt sich SpoolDesk in der
+Tabelle `scale_tag`, zu welcher Spule ein Tag zuletzt gehörte. So werden Leerspulen weiter erkannt.
+
 ## Setup
 
 ### Docker / Portainer (empfohlen)
@@ -440,7 +471,8 @@ meldet der Fake „geschrieben“, schickt die `nfc_id` aber nicht – so lässt
 Alle Einstellungen liegen in SQLite (`/app/data/spooldesk.db`) und werden über die UI gepflegt.
 
 - **Spoolman-URL** (z. B. `http://192.168.0.198:7912`) mit Test-Button (zeigt die Version; gewarnt wird bei ≠ 0.22.1).
-- **Waagen-IP** mit Test-Button (Heartbeat). Bitte die **IP statt `filaman.local`** eintragen – mDNS funktioniert im
+- **Waage:** Koppeln, Kalibrieren, Zustand und Update der [SpoolDesk-Waage](#spooldesk-waage). Mit FilaMan stattdessen
+  die **Waagen-IP** mit Test-Button (Heartbeat). Bitte die **IP statt `filaman.local`** eintragen – mDNS funktioniert im
   Container meist nicht. Am besten im Router eine feste IP für die Waage vergeben.
 - **OpenRouter-API-Key + Modell** (Default `google/gemini-2.5-flash`, frei änderbar; das Modell muss Bilder und PDFs
   verarbeiten können).
@@ -685,5 +717,6 @@ Filament-Wechsel, Prüfung vor der Aktion, Ablauf, keine Meldungen während der 
 Änderungen aus der Spoolman-UI), Auspack-Frage (sinkendes/steigendes Gewicht, nur `last_used`, nachträglich
 zugeordnet, nicht bei unverpackten/archivierten Spulen, Ersetzen, Ja mit Merge und anschließender Leer-Prüfung, Nein,
 schon ausgepackt, Schließen bei Auspacken in der UI, keine Leer-Frage solange verpackt, Migration alter DBs),
+SpoolDesk-Waage (Token, Wiederholungen, Ausfall von Spoolman, Zuordnen, Inventur, Update, Koppeln, Tag-Gedächtnis),
 Filament-Extra-Merge und Anlegen der Filament-Felder, dynamische Filter (Feldtypen → Filterart, Werte kodieren) sowie
 die neuen API-Routen inkl. Login-Schutz.

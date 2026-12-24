@@ -27,6 +27,9 @@ CHOICE_LABELS = {
     CHOICE_BEFORE: "Wert vor Inventur",
 }
 
+# Messung der SpoolDesk-Waage: steht nur in der Inventur, Spoolman wurde nicht verändert
+METHOD_DIRECT = "direct"
+
 STATE_OPEN = "open"
 STATE_WEIGHED = "weighed"
 STATE_CONFIRMED = "confirmed"
@@ -38,7 +41,7 @@ EVENT_ARCHIVED_SPOOL = "archived_spool"
 EVENT_UNKNOWN_SPOOL = "unknown_spool"
 EVENT_LABELS = {
     EVENT_EMPTY_TAG: "Leerer/unlesbarer Tag",
-    EVENT_UNKNOWN_TAG: "Unbekannter Tag (keine Spoolman-ID)",
+    EVENT_UNKNOWN_TAG: "Unbekannter Tag (keiner Spule zugeordnet)",
     EVENT_ARCHIVED_SPOOL: "Tag einer archivierten Spule",
     EVENT_UNKNOWN_SPOOL: "Tag einer nicht existierenden Spule",
 }
@@ -204,7 +207,8 @@ def is_changed_elsewhere(item: dict, current: dict | None) -> bool:
     if item.get("state") != STATE_WEIGHED or current is None or item.get("measured_remaining") is None:
         return False
     now = _num(current.get("remaining_weight"))
-    return now is not None and abs(now - float(item["measured_remaining"])) > 0.5
+    expected = before_remaining(item["before"]) if item.get("method") == METHOD_DIRECT else float(item["measured_remaining"])
+    return now is not None and abs(now - expected) > 0.5
 
 
 # ---------------------------------------------------------------------------

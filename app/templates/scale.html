@@ -14,7 +14,7 @@
       <p class="truncate text-sm text-muted">
         <template x-if="$store.status.scale.online"><span x-text="$store.status.scale.ip"></span></template>
         <template x-if="!$store.status.scale.online">
-          <span x-text="$store.status.scale.ip ? ($store.status.scale.retry_in ? 'Neuer Versuch automatisch (alle ' + $store.status.scale.retry_in + ' s)' : 'Verbinde …') : 'Keine IP eingetragen'"></span>
+          <span x-text="isDevice ? 'Einschalten genügt, sie verbindet sich von selbst' : $store.status.scale.ip ? ($store.status.scale.retry_in ? 'Neuer Versuch automatisch (alle ' + $store.status.scale.retry_in + ' s)' : 'Verbinde …') : 'Keine IP eingetragen'"></span>
         </template>
       </p>
     </div>
@@ -24,13 +24,33 @@
         {{ icon("refresh", "size-5") }}<span x-text="taring ? 'Tariere …' : 'Tarieren'"></span>
       </button>
     </template>
-    <template x-if="!$store.status.scale.online && $store.status.scale.ip">
+    <template x-if="!isDevice && !$store.status.scale.online && $store.status.scale.ip">
       <button type="button" class="btn btn-primary btn-sm" @click="$store.status.connectScale()">{{ icon("plug", "size-5") }}Jetzt verbinden</button>
     </template>
-    <template x-if="!$store.status.scale.ip">
+    <template x-if="!isDevice && !$store.status.scale.ip">
       <a href="/einstellungen" class="btn btn-secondary btn-sm">Einrichten</a>
     </template>
   </section>
+
+  {# Live-Gewicht (nur SpoolDesk-Waage) #}
+  <template x-if="isDevice && scale.online && scale.weight">
+    <section class="card flex items-center gap-4 p-4">
+      <div class="min-w-0 flex-1">
+        <p class="text-xs font-semibold uppercase tracking-wider text-muted">Auf der Waage</p>
+        <p class="text-4xl font-black tabular-nums leading-tight" :class="scale.weight.stable ? '' : 'opacity-50'" x-text="weightText"></p>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" x-show="tag.state === 'none' && scale.weight.g >= 5" @click="bookWithoutTag()" :disabled="booking">
+        {{ icon("spools", "size-5") }}<span x-text="booking ? 'Übernehme …' : 'Ohne Tag übernehmen'"></span>
+      </button>
+    </section>
+  </template>
+
+  <template x-if="tag.state === 'error'">
+    <section class="card border-rose-500/50 p-5">
+      <p class="text-lg font-bold">Tag erkannt, aber Spoolman antwortet nicht</p>
+      <p class="text-sm text-muted">Die Waage merkt sich das Gewicht und SpoolDesk trägt es nach.</p>
+    </section>
+  </template>
 
   {# Aufliegende Spule #}
   <template x-if="tag.state === 'spool' && spool">
@@ -65,7 +85,7 @@
               <span class="badge mt-1 flex w-fit" :class="STOCK_STATUS_CLASS[stock.status]" x-show="stock.core && stock.status === 'ordered'">bestellt</span></span>
           </a>
         </template>
-        <p class="mt-2 text-xs text-muted">Das Gewicht schickt FilaMan selbst an Spoolman, sobald es stabil ist (&gt; 5 g). Die Anzeige aktualisiert sich automatisch.</p>
+        <p class="mt-2 text-xs text-muted" x-show="!isDevice">Das Gewicht schickt FilaMan selbst an Spoolman, sobald es stabil ist (&gt; 5 g). Die Anzeige aktualisiert sich automatisch.</p>
         <div class="mt-4 grid gap-2">
           <template x-if="spool.state === 'verpackt'">
             <button type="button" class="btn btn-success h-14 text-base" @click="actions.unpack(spool)">{{ icon("unbox") }}Auspacken</button>
@@ -74,7 +94,7 @@
             <button type="button" class="btn btn-primary h-14 text-base" @click="actions.number(spool)">{{ icon("hash") }}Nummer vergeben</button>
           </template>
           <div class="grid grid-cols-3 gap-2">
-            <button type="button" class="btn btn-secondary flex-col gap-1 py-2 text-xs h-auto" @click="actions.writeTag(spool)" :disabled="!$store.status.scale.online">{{ icon("nfc") }}Tag neu schreiben</button>
+            <button type="button" class="btn btn-secondary flex-col gap-1 py-2 text-xs h-auto" @click="actions.writeTag(spool)" :disabled="!$store.status.scale.online">{{ icon("nfc") }}Anderer Tag</button>
             <button type="button" class="btn btn-secondary flex-col gap-1 py-2 text-xs h-auto text-rose-500" @click="actions.archive(spool)">{{ icon("archive") }}Archivieren</button>
             <button type="button" class="btn btn-secondary flex-col gap-1 py-2 text-xs h-auto" @click="actions.details(spool)">{{ icon("info") }}Details</button>
           </div>
@@ -83,7 +103,7 @@
     </section>
   </template>
 
-  {# Tag einer freien Leerspule: Refill drauf → Nummer übernehmen und Tag neu schreiben #}
+  {# Tag einer freien Leerspule: Refill drauf → Nummer übernehmen und Tag neu zuordnen #}
   <template x-if="tag.state === 'spool' && reel">
     <section class="card border-sky-500/50 p-5">
       <div class="flex items-start gap-4">
@@ -95,7 +115,7 @@
         </div>
       </div>
       <p class="mt-4 text-lg font-bold">Welches Refill kommt drauf?</p>
-      <p class="text-sm text-muted">Das Refill bekommt die Nummer <b x-text="reel.number"></b>, danach wird der Tag sofort neu beschrieben.</p>
+      <p class="text-sm text-muted">Das Refill bekommt die Nummer <b x-text="reel.number"></b>, danach wird der Tag sofort neu zugeordnet.</p>
       <button type="button" class="btn btn-primary mt-4 h-14 w-full text-base" @click="fillReel()">{{ icon("reel") }}Refill auswählen</button>
       <button type="button" class="btn btn-ghost btn-sm mt-2 w-full" @click="actions.details(reel)">{{ icon("info", "size-5") }}Details zur Leerspule</button>
     </section>
@@ -105,7 +125,7 @@
     <section class="card p-8 text-center text-muted">Lade Spule #<span x-text="tag.spool_id"></span> …</section>
   </template>
 
-  {# Tag zeigt auf eine archivierte oder gelöschte Spule (Tag wurde wiederverwendet, aber nicht neu beschrieben) #}
+  {# Tag zeigt auf eine archivierte oder gelöschte Spule (Tag wurde wiederverwendet, aber nicht neu zugeordnet) #}
   <template x-if="tag.state === 'spool' && stale">
     <section class="card border-amber-500/50 p-5">
       <div class="flex items-start gap-3">
@@ -114,9 +134,9 @@
           <p class="text-lg font-bold">Veralteter Tag</p>
           <p class="text-sm text-muted" x-show="stale.spool">
             Dieser Tag gehört noch zur <b>archivierten</b> Spule <span x-text="stale.spool && stale.spool.number ? '#' + stale.spool.number : ''"></span>
-            (<span x-text="stale.spool ? spoolTitle(stale.spool) : ''"></span>, Spoolman-ID <span x-text="stale.id"></span>). Er muss neu beschrieben werden.
+            (<span x-text="stale.spool ? spoolTitle(stale.spool) : ''"></span>, Spoolman-ID <span x-text="stale.id"></span>). Er muss neu zugeordnet werden.
           </p>
-          <p class="text-sm text-muted" x-show="!stale.spool">Die Spule mit der Spoolman-ID <span x-text="stale.id"></span> gibt es nicht mehr. Der Tag muss neu beschrieben werden.</p>
+          <p class="text-sm text-muted" x-show="!stale.spool">Die Spule mit der Spoolman-ID <span x-text="stale.id"></span> gibt es nicht mehr. Der Tag muss neu zugeordnet werden.</p>
         </div>
       </div>
       <template x-if="stale.successor">
@@ -132,12 +152,12 @@
             </div>
           </div>
           <button type="button" class="btn btn-primary mt-3 h-14 w-full text-base" @click="actions.writeTag(stale.successor)" :disabled="!$store.status.scale.online">
-            {{ icon("nfc") }}Tag für diese Spule neu schreiben
+            {{ icon("nfc") }}Tag dieser Spule zuordnen
           </button>
         </div>
       </template>
       <button type="button" class="btn btn-secondary mt-3 w-full" @click="writeForUnknown()" :disabled="!$store.status.scale.online">
-        {{ icon("tag", "size-5") }}<span x-text="stale.successor ? 'Andere Spule wählen' : 'Tag für eine Spule beschreiben'"></span>
+        {{ icon("tag", "size-5") }}<span x-text="stale.successor ? 'Andere Spule wählen' : 'Tag einer Spule zuordnen'"></span>
       </button>
     </section>
   </template>
@@ -148,14 +168,14 @@
       <div class="flex items-start gap-3">
         <div class="grid size-12 shrink-0 place-items-center rounded-2xl bg-amber-500/15 text-amber-500">{{ icon("nfc", "size-7") }}</div>
         <div>
-          <p class="text-lg font-bold" x-text="tag.state === 'empty' ? 'Leerer oder unlesbarer Tag' : (tag.state === 'location' ? 'Lagerort-Tag erkannt' : 'Unbekannter Tag')"></p>
-          <p class="text-sm text-muted" x-show="tag.state !== 'location'">Dieser Tag ist mit keiner Spule in Spoolman verknüpft. Du kannst ihn jetzt für eine Spule beschreiben.</p>
+          <p class="text-lg font-bold" x-text="tag.state === 'empty' ? 'Leerer oder unlesbarer Tag' : (tag.state === 'location' ? 'Lagerort-Tag erkannt' : (isDevice ? 'Neuer Tag' : 'Unbekannter Tag'))"></p>
+          <p class="text-sm text-muted" x-show="tag.state !== 'location'">Dieser Tag ist mit keiner Spule in Spoolman verknüpft. Wähle die Spule, zu der er gehört.</p>
           <p class="text-sm text-muted" x-show="tag.state === 'location'">FilaMan-Lagerort-Tag – wird von SpoolDesk nicht verwendet.</p>
         </div>
       </div>
       <div class="mt-4 grid gap-2" x-show="tag.state !== 'location'">
         <button type="button" class="btn btn-primary w-full" @click="writeForUnknown()" :disabled="!$store.status.scale.online">
-          {{ icon("tag", "size-5") }}Tag für eine Spule beschreiben
+          {{ icon("tag", "size-5") }}Tag einer Spule zuordnen
         </button>
         <button type="button" class="btn btn-secondary w-full" @click="actions.fillReelByNumber()" :disabled="!$store.status.scale.online">
           {{ icon("reel", "size-5") }}Refill auf Leerspule (Nummer eintippen)
@@ -172,7 +192,7 @@
         <span class="relative grid size-24 place-items-center rounded-full bg-accent/15">{{ icon("nfc", "size-12") }}</span>
       </div>
       <p class="text-lg font-bold" x-text="$store.status.scale.online ? 'Spule auf die Waage legen' : 'Waage ist aus'"></p>
-      <p class="max-w-sm text-sm text-muted" x-text="$store.status.scale.online ? 'Sobald FilaMan den Tag liest, erscheint die Spule hier.' : 'Schalte die Waage ein – SpoolDesk verbindet sich automatisch.'"></p>
+      <p class="max-w-sm text-sm text-muted" x-text="$store.status.scale.online ? 'Sobald der Tag gelesen ist, erscheint die Spule hier.' : 'Schalte die Waage ein – SpoolDesk verbindet sich automatisch.'"></p>
     </section>
   </template>
 

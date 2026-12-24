@@ -99,7 +99,7 @@ function reelSummary(list) {
 
 const ACTION_LABELS = {
   added: "Spule angelegt", updated: "Spule geändert", deleted: "Spule gelöscht",
-  tag_read: "Tag gelesen", tag_write_ok: "Tag geschrieben", tag_write_failed: "Tag schreiben fehlgeschlagen",
+  tag_read: "Tag gelesen", tag_write_ok: "Tag zugeordnet", tag_write_failed: "Tag zuordnen fehlgeschlagen",
   prompt_sent: "Telegram: Frage gesendet", answered: "Telegram: beantwortet",
   connected: "Verbunden", disconnected: "Verbindung weg", field_created: "Extra-Feld angelegt",
   core_on: "Stammsortiment an", core_off: "Stammsortiment aus", min_changed: "Mindestbestand geändert",
@@ -302,7 +302,7 @@ const numbers = {
   async confirmDissolve(rc, number, s) {
     return Alpine.store("confirm").ask({
       title: `Leerspule #${number} auflösen?`,
-      message: `${rc.detail}.\nAusnahme: Die Leerspule wird aufgelöst und ${spoolTitle(s)} bekommt trotzdem die Nummer ${number}. Der Tag der Leerspule muss danach neu beschrieben werden.`,
+      message: `${rc.detail}.\nAusnahme: Die Leerspule wird aufgelöst und ${spoolTitle(s)} bekommt trotzdem die Nummer ${number}. Der Tag der Leerspule muss danach neu zugeordnet werden.`,
       confirmText: "Leerspule auflösen & Nummer übernehmen", danger: true,
     });
   },
@@ -358,7 +358,7 @@ const actions = {
   async dissolveReel(s) {
     const ok = await Alpine.store("confirm").ask({
       title: `Leerspule #${s.number} auflösen?`,
-      message: `Z. B. wenn die Spule kaputt ist oder verschenkt wurde. Nr. ${s.number} ist danach frei und wird normal vergeben.\nEin vorhandener Tag zeigt weiter auf die alte Spule – bei Wiederverwendung neu beschreiben.`,
+      message: `Z. B. wenn die Spule kaputt ist oder verschenkt wurde. Nr. ${s.number} ist danach frei und wird normal vergeben.\nEin vorhandener Tag zeigt weiter auf die alte Spule – bei Wiederverwendung neu zuordnen.`,
       confirmText: "Leerspule auflösen", danger: true,
     });
     if (!ok) return null;
@@ -370,7 +370,7 @@ const actions = {
       return true;
     } catch (e) { toast(e.message, "error"); return null; }
   },
-  // Refill auf eine freie Leerspule setzen: Refill wählen → Nummer übernehmen → Tag sofort schreiben
+  // Refill auf eine freie Leerspule setzen: Refill wählen → Nummer übernehmen → Tag sofort zuordnen
   async fillReel(reel) {
     const label = reel.reel_type_label || REEL_TYPE_LABELS[reel.reel_type];
     const s = await Alpine.store("picker").choose({
@@ -384,8 +384,8 @@ const actions = {
     if (!s) return null;
     const ok = await Alpine.store("confirm").ask({
       title: `Nr. ${reel.number} an dieses Refill vergeben?`,
-      message: `${spoolTitle(s)} (${s.vendor || "ohne Hersteller"}) bekommt die Nummer der Leerspule #${reel.number}.\nDanach wird der Tag sofort für das Refill neu geschrieben.`,
-      confirmText: "Vergeben & Tag schreiben",
+      message: `${spoolTitle(s)} (${s.vendor || "ohne Hersteller"}) bekommt die Nummer der Leerspule #${reel.number}.\nDanach wird der Tag gleich dem Refill zugeordnet.`,
+      confirmText: "Vergeben & Tag zuordnen",
     });
     if (!ok) return null;
     try {
@@ -410,22 +410,22 @@ const actions = {
     return Alpine.store("writer").start(s, opts);
   },
   details(s) { Alpine.store("detail").show(s.id); },
-  // Nach dem Vergeben einer Nummer: zum Tag-Schreiben auffordern. Bei einer Übernahme zeigt der
-  // vorhandene Tag noch auf die archivierte Spule und MUSS neu beschrieben werden.
+  // Nach dem Vergeben einer Nummer: zum Zuordnen des Tags auffordern. Bei einer Übernahme zeigt der
+  // vorhandene Tag noch auf die archivierte Spule und MUSS neu zugeordnet werden.
   async promptTag(s, { takeover = false } = {}) {
     const num = s.number ? "#" + s.number : "";
     if (!Alpine.store("status").scale.online) {
       toast(takeover
-        ? `Wichtig: Der Tag ${num} zeigt noch auf die archivierte Spule. Bitte neu beschreiben, sobald die Waage an ist (Details → Tag schreiben).`
-        : `Spule ${num} hat noch keinen Tag – später über „Tag schreiben“ nachholen (Waage offline).`, "warn", 9000);
+        ? `Wichtig: Der Tag ${num} zeigt noch auf die archivierte Spule. Bitte neu zuordnen, sobald die Waage an ist (Details → Tag zuordnen).`
+        : `Spule ${num} hat noch keinen Tag – später über „Tag zuordnen“ nachholen (Waage offline).`, "warn", 9000);
       return null;
     }
     const ok = await Alpine.store("confirm").ask({
-      title: takeover ? `Tag ${num} jetzt neu beschreiben?` : `Tag für ${num} schreiben?`,
+      title: takeover ? `Tag ${num} jetzt neu zuordnen?` : `Tag für ${num} zuordnen?`,
       message: takeover
-        ? `Der vorhandene Tag mit der Nummer ${s.number} gehört noch zur archivierten Spule. Leg ihn auf die Waage und beschreibe ihn für ${spoolTitle(s)}.`
-        : `${spoolTitle(s)} hat noch keinen NFC-Tag. Tag jetzt auf die Waage legen und beschreiben?`,
-      confirmText: "Tag schreiben", cancelText: "Später",
+        ? `Der vorhandene Tag mit der Nummer ${s.number} gehört noch zur archivierten Spule. Leg ihn auf die Waage, dann wird er ${spoolTitle(s)} zugeordnet.`
+        : `${spoolTitle(s)} hat noch keinen NFC-Tag. Tag jetzt auf die Waage legen und zuordnen?`,
+      confirmText: "Tag zuordnen", cancelText: "Später",
     });
     if (!ok) {
       if (takeover) toast(`Achtung: Tag ${num} zeigt weiterhin auf die archivierte Spule.`, "warn", 7000);
@@ -506,7 +506,7 @@ document.addEventListener("alpine:init", () => {
   });
 
   Alpine.store("status", {
-    scale: { online: false, tag: { state: "none" }, ip: "" },
+    scale: { mode: "filaman", online: false, tag: { state: "none" }, ip: "", weight: null },
     spoolman: { online: false },
     telegram: { state: "off" },
     reorder: { low: 0, ordered: 0 },
@@ -521,6 +521,7 @@ document.addEventListener("alpine:init", () => {
         this.scale = JSON.parse(ev.data);
         window.dispatchEvent(new CustomEvent("scale-status", { detail: { prev, now: this.scale } }));
       });
+      es.addEventListener("scale_weight", (ev) => { this.scale.weight = JSON.parse(ev.data); });
       es.addEventListener("spoolman_status", (ev) => { this.spoolman = JSON.parse(ev.data); });
       es.addEventListener("spool_changed", (ev) => window.dispatchEvent(new CustomEvent("spool-changed", { detail: JSON.parse(ev.data) })));
       es.addEventListener("history", (ev) => window.dispatchEvent(new CustomEvent("history-entry", { detail: JSON.parse(ev.data) })));
@@ -533,6 +534,7 @@ document.addEventListener("alpine:init", () => {
     },
     async connectScale() {
       if (this.scale.online) { toast(`Waage ist online (${this.scale.ip})`, "success"); return; }
+      if (this.scale.mode === "device") { toast("Waage einschalten – sie verbindet sich von selbst.", "info"); return; }
       toast("Verbinde mit der Waage …");
       try {
         const st = await api("POST", "/api/scale/connect");
@@ -612,8 +614,9 @@ document.addEventListener("alpine:init", () => {
 
   Alpine.store("writer", {
     open: false, spool: null, phase: "start", message: "", countdown: 0, deadline: null, released: [], _timer: null,
-    _decide: null,
+    _decide: null, conflict: null, cancellable: false, cancelled: false,
     headline() {
+      if (this.conflict) return "Tag ist schon vergeben";
       return {
         start: "Sende an Waage …", waiting_tag: "Tag jetzt auflegen", written: "Tag geschrieben",
         syncing: "Spoolman wird aktualisiert", done: "Fertig", error: "Fehlgeschlagen",
@@ -624,8 +627,8 @@ document.addEventListener("alpine:init", () => {
     async start(s, { packed } = {}) {
       const body = packed !== undefined ? { packed } : {};
       while (true) {
-        Object.assign(this, { open: true, spool: s, phase: "start", message: "Auftrag wird an FilaMan gesendet …",
-          deadline: null, released: [] });
+        Object.assign(this, { open: true, spool: s, phase: "start", message: "Auftrag wird an die Waage gesendet …",
+          deadline: null, released: [], conflict: null, cancellable: false, cancelled: false });
         this._tick();
         try {
           const r = await api("POST", `/api/spools/${s.id}/write-tag`, body);
@@ -636,14 +639,31 @@ document.addEventListener("alpine:init", () => {
           window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.spool }));
           return r.spool;
         } catch (e) {
+          if (this.cancelled) { this.close(); return null; }
           this.phase = "error"; this.message = e.message;
           this._stop();
           const again = await new Promise((resolve) => { this._decide = resolve; });
           if (!again) return null;
         } finally {
+          this.cancellable = false; this.conflict = null;
           this._stop();
         }
       }
+    },
+    async cancel() {
+      this.cancelled = true;
+      try { await api("POST", "/api/scale/assign/cancel"); } catch (e) { toast(e.message, "error"); }
+    },
+    async force() {
+      const c = this.conflict;
+      if (!c) return;
+      const ok = await Alpine.store("confirm").ask({
+        title: "Tag wirklich umhängen?",
+        message: `${c.number ? "#" + c.number + " " : ""}${c.label} hat danach keinen Tag mehr.`,
+        confirmText: "Tag umhängen", danger: true,
+      });
+      if (!ok) return;
+      try { await api("POST", "/api/scale/assign/force", { uid: c.uid }); } catch (e) { toast(e.message, "warn"); }
     },
     retry() { if (this._decide) { const d = this._decide; this._decide = null; d(true); } },
     progress(p) {
@@ -651,6 +671,7 @@ document.addEventListener("alpine:init", () => {
       if (["done", "error"].includes(this.phase)) return;
       if (p.phase === "done" || p.phase === "error") return; // Ergebnis kommt über die HTTP-Antwort
       this.phase = p.phase; this.message = p.message; this.deadline = p.deadline;
+      this.conflict = p.conflict || null; this.cancellable = !!p.cancellable;
     },
     _tick() {
       this._stop();
@@ -741,7 +762,26 @@ function scalePage() {
         }
       } else if (tag.state !== "spool" && !(now && now.job)) {
         this.spool = null; this.stale = null; this.reel = null; this.loadedFor = null;
+        if (tag.state === "unknown" && tag.uid && tag.ts !== this.askedFor && now.mode === "device") {
+          this.askedFor = tag.ts;
+          this.writeForUnknown();  // neuer Tag: gleich nach der Spule fragen
+        }
       }
+    },
+    askedFor: null, booking: false,
+    get isDevice() { return this.scale.mode === "device"; },
+    get weightText() { return this.scale.weight ? this.scale.weight.g + " g" : "–"; },
+    async bookWithoutTag() {
+      const s = await Alpine.store("picker").choose({
+        title: "Gewicht für welche Spule?", hint: `Auf der Waage: ${this.weightText}. Das Leergewicht der Spule wird abgezogen.`,
+      });
+      if (!s) return;
+      this.booking = true;
+      try {
+        const r = await api("POST", "/api/scale/measure", { spool_id: s.id });
+        toast(`${r.spool.number ? "#" + r.spool.number + " " : ""}${spoolTitle(r.spool)}: ${r.grams} g gewogen`, "success");
+        window.dispatchEvent(new CustomEvent("spool-updated", { detail: r.spool }));
+      } catch (e) { toast(e.message, "error"); } finally { this.booking = false; }
     },
     async load(id, quiet = false) {
       if (!quiet) this.loading = true;
@@ -754,7 +794,7 @@ function scalePage() {
         }
         if (!r.ok) throw new Error((r.data && r.data.detail) || `Fehler ${r.status}`);
         if (r.data.spool.is_empty_reel_free) {
-          // Tag einer freien Leerspule: Refill drauf → Nummer übernehmen und Tag neu schreiben
+          // Tag einer freien Leerspule: Refill drauf → Nummer übernehmen und Tag neu zuordnen
           this.spool = null; this.stale = null; this.loadedFor = id; this.reel = r.data.spool;
           return;
         }
@@ -807,13 +847,13 @@ function scalePage() {
       this.taring = true;
       try {
         await api("POST", "/api/scale/tare");
-        toast("Waage wird tariert – Display zeigt gleich 0 g", "success");
+        toast(this.isDevice ? "Waage ist tariert" : "Waage wird tariert – Display zeigt gleich 0 g", "success");
       } catch (e) { toast(e.message, "error"); }
       finally { this.taring = false; }
     },
     async writeForUnknown() {
       const s = await Alpine.store("picker").choose({
-        title: "Tag für welche Spule?", hint: "Der Tag auf der Waage wird mit dieser Spule beschrieben.",
+        title: "Tag für welche Spule?", hint: "Der Tag auf der Waage wird dieser Spule zugeordnet.",
       });
       if (s) actions.writeTag(s);
     },
@@ -960,11 +1000,11 @@ function labelPage() {
         }
         if (this.current.nfc_id) { this.finishCurrent(); return; } // hatte schon einen Tag (nur umnummeriert)
         if (tookOver) {
-          // Der vorhandene Tag zeigt noch auf die archivierte Spule → jetzt neu beschreiben
+          // Der vorhandene Tag zeigt noch auf die archivierte Spule → jetzt neu zuordnen
           const res = await actions.promptTag(this.current, { takeover: true });
           if (res) { this.current = res; this.finishCurrent(); return; }
         } else {
-          toast(`#${this.number} bleibt unter „Beschriften“, bis der Tag geschrieben ist.`, "info", 6000);
+          toast(`#${this.number} bleibt unter „Beschriften“, bis der Tag zugeordnet ist.`, "info", 6000);
         }
         this.parkCurrent();
       } catch (e) { toast(e.message, "error"); } finally { this.busy = false; }
@@ -1188,8 +1228,86 @@ function historyPage() {
   };
 }
 
-function settingsPage() {
+// Koppeln, Kalibrieren, Update und Zustand der SpoolDesk-Waage
+function scaleSettings() {
   return {
+    pair: { open: false, step: 1, ip: "", code: "", url: "", busy: false, error: "" },
+    cal: { step: 0, grams: 1000, busy: false, error: "" },
+    scaleBusy: false,
+    get dev() { return Alpine.store("status").scale; },
+    openPair() {
+      const own = location.protocol === "http:" && !["localhost", "127.0.0.1"].includes(location.hostname) ? location.origin : "";
+      this.pair = { open: true, step: 1, ip: this.s.scale_ip || "", code: "", url: this.s.scale_server_url || own, busy: false, error: "" };
+    },
+    async pairNext() {
+      const p = this.pair;
+      p.busy = true; p.error = "";
+      try {
+        if (p.step === 1) {
+          await api("POST", "/api/scale/pair/start", { ip: p.ip });
+          p.step = 2;
+        } else {
+          Alpine.store("status").scale = await api("POST", "/api/scale/pair", { ip: p.ip, code: p.code, url: p.url });
+          p.open = false;
+          await this.load();
+          toast("Gekoppelt – die Waage verbindet sich jetzt", "success");
+        }
+      } catch (e) { p.error = e.message; } finally { p.busy = false; }
+    },
+    async unpair() {
+      const ok = await Alpine.store("confirm").ask({ title: "Kopplung aufheben?",
+        message: "SpoolDesk nimmt dann keine Messungen dieser Waage mehr an. Zum erneuten Koppeln brauchst du den Code vom Display.",
+        confirmText: "Aufheben", danger: true });
+      if (!ok) return;
+      await this.scaleDo(async () => { Alpine.store("status").scale = await api("POST", "/api/scale/unpair", { confirm: true }); await this.load(); }, "Kopplung aufgehoben");
+    },
+    async scaleDo(fn, message) {
+      this.scaleBusy = true;
+      try { await fn(); if (message) toast(message, "success"); } catch (e) { toast(e.message, "error"); } finally { this.scaleBusy = false; }
+    },
+    async updateScale() {
+      const ok = await Alpine.store("confirm").ask({ title: `Waage auf ${this.dev.firmware.bundled} aktualisieren?`,
+        message: "Dauert etwa eine Minute. Bitte die Waage solange nicht ausschalten. Klappt etwas nicht, startet sie wieder die alte Version.",
+        confirmText: "Aktualisieren" });
+      if (ok) this.scaleDo(() => api("POST", "/api/scale/update"));
+    },
+    toggleAutoZero() { this.scaleDo(() => api("POST", "/api/scale/auto-zero", { on: !this.dev.device.auto_zero })); },
+    rebootScale() { this.scaleDo(() => api("POST", "/api/scale/reboot"), "Waage startet neu"); },
+    async calNext() {
+      const c = this.cal;
+      const grams = Number(String(c.grams).replace(",", "."));
+      if (c.step === 2 && !(grams >= 20 && grams <= 10000)) { c.error = "Bitte ein Gewicht zwischen 20 und 10000 g eintragen."; return; }
+      c.busy = true; c.error = "";
+      try {
+        await api("POST", "/api/scale/calibrate", c.step === 1 ? { step: "zero" } : { step: "weight", grams });
+        if (c.step === 2) toast("Waage ist kalibriert", "success");
+        c.step = c.step === 1 ? 2 : 0;
+      } catch (e) { c.error = e.message; } finally { c.busy = false; }
+    },
+    updateRunning() { return this.dev.update && ["running", "restarting"].includes(this.dev.update.state); },
+    updateText() {
+      const u = this.dev.update;
+      if (!u) return "";
+      return { running: `Firmware ${u.version} wird übertragen … ${u.pct} %`, restarting: "Die Waage startet mit der neuen Firmware …",
+        done: `Firmware ${u.version} ist installiert.`, error: u.error }[u.state];
+    },
+    diagnosis() {
+      const d = this.dev.device || {}, yes = (v) => (v ? "ok" : "gestört");
+      const up = d.up == null ? "–" : d.up < 3600 ? `${Math.floor(d.up / 60)} min` : `${Math.floor(d.up / 3600)} h`;
+      return [["Firmware", d.fw || "–"], ["Adresse", this.dev.ip || "–"], ["NFC-Leser", yes(d.nfc) + (d.nfc_resets ? ` (${d.nfc_resets}× neu gestartet)` : "")],
+        ["Waagensensor", yes(d.scale) + (d.scale_errors ? ` (${d.scale_errors} Störwerte verworfen)` : "")],
+        ["Kalibriert", d.cal ? "ja" : "nein"], ["WLAN", d.rssi != null ? `${d.rssi} dBm` : "–"], ["Läuft seit", up], ["Letzter Start", d.reset || "–"]];
+    },
+  };
+}
+
+// Wie Object.assign, erhält aber Getter
+function mergePage(...parts) {
+  return parts.reduce((all, part) => Object.defineProperties(all, Object.getOwnPropertyDescriptors(part)), {});
+}
+
+function settingsPage() {
+  return mergePage(scaleSettings(), {
     s: null, form: { spoolman_url: "", scale_ip: "", openrouter_model: "", telegram_chat_id: "", empty_threshold_g: 10, default_min_spools: 1 },
     secretEdit: { openrouter_api_key: false, telegram_bot_token: false },
     secretVal: { openrouter_api_key: "", telegram_bot_token: "" },
@@ -1324,7 +1442,7 @@ function settingsPage() {
         this.loadLegacy();
       } catch (e) { toast(e.message, "error"); }
     },
-  };
+  });
 }
 
 // ------------------------------------------------------------------ Bestand & Bestellung

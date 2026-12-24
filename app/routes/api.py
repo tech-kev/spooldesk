@@ -6,12 +6,13 @@ import asyncio
 import json
 import logging
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import auth, importer, logic
+from .. import auth, importer, logic, scale_firmware
 from ..services.reels import ReelError
 from ..services.scale import ScaleError
 from ..settings import SECRET_KEYS, normalize_host, normalize_url
@@ -316,7 +317,7 @@ async def clear_history(request: Request, body: ConfirmBody):
 @router.post("/scale/connect")
 async def scale_connect(request: Request):
     ctx = ctx_of(request)
-    if not ctx.settings.scale_ip:
+    if not ctx.scale.device.paired and not ctx.settings.scale_ip:
         raise HTTPException(400, "Keine Waagen-IP gesetzt (Einstellungen).")
     ctx.scale.reconnect_now()
     for _ in range(30):
@@ -326,12 +327,125 @@ async def scale_connect(request: Request):
     return ctx.scale.status()
 
 
-@router.post("/scale/tare")
-async def scale_tare(request: Request):
+async def _scale(coro):
     try:
-        return await ctx_of(request).scale.tare()
+        return await coro
     except ScaleError as exc:
         raise HTTPException(409, str(exc)) from exc
+    except SpoolmanError as exc:
+        raise spoolman_error(exc) from exc
+
+
+def _device(request: Request):
+    try:
+        return ctx_of(request).scale.require_device()
+    except ScaleError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/scale/tare")
+async def scale_tare(request: Request):
+    return await _scale(ctx_of(request).scale.tare())
+
+
+class MeasureBody(BaseModel):
+    spool_id: int
+
+
+@router.post("/scale/measure")
+async def scale_measure(request: Request, body: MeasureBody):
+    """Aktuelles Gewicht für eine Spule übernehmen, auch ohne Tag."""
+    return await _scale(_device(request).measure_spool(body.spool_id))
+
+
+@router.post("/scale/assign/cancel")
+async def scale_assign_cancel(request: Request):
+    _device(request).cancel_assign()
+    return {"ok": True}
+
+
+class ForceBody(BaseModel):
+    uid: str
+
+
+@router.post("/scale/assign/force")
+async def scale_assign_force(request: Request, body: ForceBody):
+    """Aufliegenden Tag nehmen, obwohl er noch zu einer anderen Spule gehört."""
+    try:
+        _device(request).force_assign(body.uid)
+    except ScaleError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"ok": True}
+
+
+class CalibrateBody(BaseModel):
+    step: Literal["zero", "weight"]
+    grams: float | None = Field(default=None, ge=20, le=10000)
+
+
+@router.post("/scale/calibrate")
+async def scale_calibrate(request: Request, body: CalibrateBody):
+    if body.step == "weight" and body.grams is None:
+        raise HTTPException(400, "Bitte das Gewicht angeben (20 bis 10000 g).")
+    return await _scale(_device(request).calibrate(body.step, body.grams))
+
+
+class AutoZeroBody(BaseModel):
+    on: bool
+
+
+@router.post("/scale/auto-zero")
+async def scale_auto_zero(request: Request, body: AutoZeroBody):
+    return await _scale(_device(request).set_auto_zero(body.on))
+
+
+@router.post("/scale/reboot")
+async def scale_reboot(request: Request):
+    return await _scale(_device(request).reboot())
+
+
+@router.post("/scale/update")
+async def scale_update(request: Request):
+    return await _scale(_device(request).start_update())
+
+
+class PairBody(BaseModel):
+    ip: str
+    code: str = ""
+    url: str = ""
+
+
+def _pair_ip(body: PairBody) -> str:
+    ip = normalize_host(body.ip)
+    if not ip:
+        raise HTTPException(400, "Bitte die IP-Adresse eintragen, die auf dem Display steht.")
+    return ip
+
+
+@router.post("/scale/pair/start")
+async def scale_pair_start(request: Request, body: PairBody):
+    return await _scale(ctx_of(request).scale.device.prepare_pairing(_pair_ip(body)))
+
+
+@router.post("/scale/pair")
+async def scale_pair(request: Request, body: PairBody):
+    return await _scale(ctx_of(request).scale.pair(_pair_ip(body), body.code.strip(), body.url.strip()))
+
+
+@router.post("/scale/unpair")
+async def scale_unpair(request: Request, body: ConfirmBody):
+    if not body.confirm:
+        raise HTTPException(400, "Aufheben muss bestätigt werden.")
+    return await _scale(ctx_of(request).scale.unpair())
+
+
+@router.get("/scale/firmware")
+async def scale_firmware(request: Request):
+    """Firmware-Datei für den Umstieg von FilaMan (Upload auf der Upgrade-Seite der Waage)."""
+    fw = scale_firmware.bundled()
+    if fw is None:
+        raise HTTPException(404, "In diesem SpoolDesk ist keine Firmware enthalten.")
+    return FileResponse(fw.path, media_type="application/octet-stream", filename=fw.file)
 
 
 class TestBody(BaseModel):

@@ -234,7 +234,7 @@
             <input id="thr" type="number" min="0" step="1" inputmode="numeric" class="input text-lg font-bold" x-model="params.threshold" @input="paramsChanged()">
           </div>
         </div>
-        <p class="mt-2 text-xs text-muted">Gewogen wurde im Minigrip-Beutel – FilaMan hat das Bruttogewicht inkl. Beutel an Spoolman geschickt. „Messung − Beutel“ zieht ihn wieder ab.</p>
+        <p class="mt-2 text-xs text-muted">Gewogen wurde im Minigrip-Beutel. „Messung − Beutel“ zieht ihn wieder ab. <span x-show="$store.status.scale.mode === 'device'">In Spoolman ändert sich erst beim Übernehmen etwas.</span></p>
         <div class="mt-4 grid grid-cols-2 gap-2 text-center">
           <div class="rounded-xl bg-card2 p-3"><p class="text-xs text-muted">Restgewicht vorher</p><p class="text-xl font-black tabular-nums" x-text="fmtWeight(ev.sum_before)"></p></div>
           <div class="rounded-xl bg-card2 p-3"><p class="text-xs text-muted">nachher</p><p class="text-xl font-black tabular-nums" x-text="fmtWeight(ev.sum_after)"></p></div>
@@ -398,7 +398,7 @@
   <div x-show="abortOpen" class="sheet-backdrop" x-transition.opacity @click="abortOpen = false"></div>
   <div x-show="abortOpen" class="sheet" x-transition>
     <h2 class="text-lg font-bold">Inventur abbrechen?</h2>
-    <p class="mt-1 text-sm text-muted">Hinweis: FilaMan hat die Messwerte (inkl. Beutel) beim Wiegen bereits in Spoolman geschrieben.
+    <p class="mt-1 text-sm text-muted" x-show="$store.status.scale.mode !== 'device'">Hinweis: FilaMan hat die Messwerte (inkl. Beutel) beim Wiegen bereits in Spoolman geschrieben.
       Während der Inventur archivierte Spulen bleiben archiviert.</p>
     <div class="mt-4 grid gap-2">
       <label class="flex cursor-pointer items-start gap-3 rounded-xl border p-3" :class="abortReset ? 'border-accent bg-accent/10' : 'border-line bg-card2'">
