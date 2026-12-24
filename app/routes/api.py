@@ -440,12 +440,14 @@ async def scale_unpair(request: Request, body: ConfirmBody):
 
 
 @router.get("/scale/firmware")
-async def scale_firmware(request: Request):
+async def download_scale_firmware(request: Request):
     """Firmware-Datei für den Umstieg von FilaMan (Upload auf der Upgrade-Seite der Waage)."""
     fw = scale_firmware.bundled()
     if fw is None:
         raise HTTPException(404, "In diesem SpoolDesk ist keine Firmware enthalten.")
-    return FileResponse(fw.path, media_type="application/octet-stream", filename=fw.file)
+    # Die Upgrade-Seite von FilaMan nimmt nur Dateien an, die mit „upgrade_filaman_firmware_“ beginnen.
+    name = f"upgrade_filaman_firmware_spooldesk-{fw.version}.bin"
+    return FileResponse(fw.path, media_type="application/octet-stream", filename=name)
 
 
 class TestBody(BaseModel):

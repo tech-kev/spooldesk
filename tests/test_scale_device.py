@@ -157,6 +157,14 @@ async def rig(tmp_path):
 
 # --- Verbindung ------------------------------------------------------------------------------
 
+async def test_firmware_download_is_accepted_by_filaman_upgrade_page(rig):
+    """FilaMan prüft den Dateinamen: fester Anfang, und „website“ würde als Dateisystem geflasht."""
+    r = await rig.http.get("/api/scale/firmware")
+    assert r.status_code == 200 and r.content[:1] == b"\xe9"
+    name = r.headers["content-disposition"].split('filename="')[1].rstrip('"')
+    assert name.startswith("upgrade_filaman_firmware_") and name.endswith(".bin") and "website" not in name
+
+
 async def test_wrong_token_is_rejected(rig):
     for header in ({}, {"Authorization": "Bearer falsch"}):
         with pytest.raises(InvalidStatus) as exc:
