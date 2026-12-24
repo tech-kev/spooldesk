@@ -24,7 +24,7 @@ RUN pip install --prefix=/install -r /tmp/requirements.txt
 # ---- 3) Laufzeit-Image ---------------------------------------------------------------------
 FROM python:3.13-slim
 LABEL org.opencontainers.image.source="https://github.com/tech-kev/spooldesk" \
-      org.opencontainers.image.description="SpoolDesk – Spulenverwaltung für Spoolman + FilaMan-Waage" \
+      org.opencontainers.image.description="SpoolDesk – Spulenverwaltung für Spoolman mit Filamentwaage" \
       org.opencontainers.image.licenses="MIT"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     DATA_DIR=/app/data LOG_DIR=/app/logs PUID=1000 PGID=1000 TZ=Europe/Berlin

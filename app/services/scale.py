@@ -29,6 +29,7 @@ from ..db import Database
 from ..events import EventBus
 from ..spoolman import SpoolmanClient, SpoolmanError
 from .backoff import Backoff
+from .scale_common import ScaleBase, ScaleError
 from .supervisor import LoopGuard
 
 log = logging.getLogger(__name__)
@@ -54,10 +55,6 @@ class WriteTimeouts:
     offline_log_every: float = 3600.0  # "weiterhin nicht erreichbar" höchstens so oft auf INFO
 
 
-class ScaleError(Exception):
-    pass
-
-
 @dataclass
 class WriteJob:
     spool_id: int
@@ -74,23 +71,16 @@ class WriteJob:
                 "started": self.started, "deadline": self.deadline}
 
 
-class ScaleService:
+class ScaleService(ScaleBase):
     def __init__(self, get_ip: Callable[[], str], db: Database, bus: EventBus, tracker: logic.SourceTracker,
                  spoolman: SpoolmanClient, *, watcher=None, connect_fn: Callable = connect,
                  backoff: Backoff | None = None, timeouts: WriteTimeouts | None = None) -> None:
+        super().__init__(db, bus, tracker, spoolman, watcher)
         self._get_ip = get_ip
-        self.db = db
-        self.bus = bus
-        self.tracker = tracker
-        self.spoolman = spoolman
-        self.watcher = watcher
         self._connect = connect_fn
         self.backoff = backoff or Backoff()
         self.t = timeouts or WriteTimeouts()
-        self.online = False
-        self.last_error = ""
         self.heartbeat: dict = {}
-        self.tag: dict = {"state": "none"}
         self.job: WriteJob | None = None
         self._write_lock = asyncio.Lock()
         self._wake = asyncio.Event()
@@ -99,21 +89,9 @@ class ScaleService:
         self._stopping = False
         self._last_message = 0.0
         self._offline_logged = 0.0
-        self._tag_listeners: list[Callable] = []
         self._tare: asyncio.Future | None = None
         self._guard = LoopGuard("scale-ws", "Waage", self.run, interval=self.t.watchdog_interval,
                                 stall_after=self.t.stall_after, on_restart=self._on_loop_restart)
-
-    def add_tag_listener(self, callback: Callable) -> None:
-        """callback(tag) – async; tag wie self.tag (state spool/unknown/empty/location)."""
-        self._tag_listeners.append(callback)
-
-    async def _notify_tag(self) -> None:
-        for callback in list(self._tag_listeners):
-            try:
-                await callback(dict(self.tag))
-            except Exception:  # noqa: BLE001
-                log.exception("Tag-Listener fehlgeschlagen")
 
     # --- Lebenszyklus --------------------------------------------------------
     async def start(self) -> None:
@@ -160,6 +138,7 @@ class ScaleService:
 
     def status(self) -> dict:
         return {
+            "mode": "filaman",
             "online": self.online,
             "ip": self.ip,
             "error": self.last_error,
@@ -168,9 +147,6 @@ class ScaleService:
             "job": self.job.as_dict() if self.job else None,
             "retry_in": self.backoff.next_delay_hint if not self.online else None,
         }
-
-    def _publish_status(self) -> None:
-        self.bus.publish("scale_status", self.status())
 
     async def run(self) -> None:
         """Verbindungsschleife; läuft unter dem LoopGuard, der sie neu startet, falls sie endet oder hängt."""
@@ -274,13 +250,6 @@ class ScaleService:
             await ws.send(json.dumps({"type": "heartbeat"}))
             await asyncio.sleep(self.t.heartbeat_interval)
 
-    async def _history(self, action: str, message: str, *, spool_id: int | None = None,
-                       number: str | None = None, label: str | None = None) -> None:
-        entry = await self.db.add_history(kind="scale", action=action, source=logic.SOURCE_SCALE
-                                          if action.startswith("tag_") else logic.SOURCE_SYSTEM,
-                                          spool_id=spool_id, number=number, label=label, message=message)
-        self.bus.publish("history", entry)
-
     # --- Nachrichten ------------------------------------------------------------
     async def handle_message(self, raw: str | bytes) -> None:
         try:
@@ -360,13 +329,6 @@ class ScaleService:
             self._publish_status()
             await self._history("tag_read", "Unbekannter Tag gelesen (keine Spoolman-ID)")
             await self._notify_tag()
-
-    def _spool_meta(self, spool_id: int) -> tuple[str | None, str | None]:
-        if self.watcher is not None:
-            spool = self.watcher.snapshots.get(spool_id)
-            if spool:
-                return (spool.get("location") or None), logic.label_of(spool)
-        return None, None
 
     def _on_write_result(self, success) -> None:
         job = self.job
@@ -531,35 +493,13 @@ class ScaleService:
             raise ScaleError(f"Tag geschrieben, aber Spoolman ließ sich nicht prüfen: {exc}. Bitte erneut versuchen.") from exc
         if not logic.nfc_id(spool):
             raise ScaleError("Die Waage meldet „geschrieben“, aber in Spoolman ist keine NFC-ID angekommen "
-                             "(FilaMan hat Spoolman nicht aktualisiert). Tag auf der Waage lassen und erneut versuchen – "
+                             "(FilaMan hat Spoolman nicht aktualisiert). Tag kurz abnehmen, wieder auflegen und erneut versuchen – "
                              "passiert das wiederholt, die Waage neu starten.")
         missing = [k for k, v in expected_extra.items() if (spool.get("extra") or {}).get(k) != v]
         if missing:
             raise ScaleError(f"Tag geschrieben, aber Spoolman hat die Felder {', '.join(missing)} nicht übernommen. "
                              "Bitte erneut versuchen.")
         return spool
-
-    async def _release_duplicate_nfc(self, spool_id: int, uid: str) -> list[dict]:
-        """Gleiche UID an einer anderen Spule (Tag wiederverwendet ohne Archivieren) → dort leeren.
-        Liefert die betroffenen Spulen, damit die UI warnen kann (ein Tag wurde einer Spule weggenommen)."""
-        if not uid:
-            return []
-        try:
-            spools = await self.spoolman.list_spools(allow_archived=True)
-        except SpoolmanError:
-            return []
-        released = []
-        for other in spools:
-            if other["id"] != spool_id and logic.nfc_id(other) == uid:
-                log.info("nfc_id %s war noch an Spule %s – wird dort geleert", uid, other["id"])
-                await self.spoolman.update_spool(other["id"], extra={logic.NFC_KEY: ""}, current=other)
-                if not other.get("archived"):
-                    released.append({"id": other["id"], "number": logic.parse_number(other.get("location")),
-                                     "label": logic.label_of(other)})
-                    await self._history("tag_released", "Tag wurde für eine andere Spule neu beschrieben – "
-                                        "diese Spule hat jetzt keinen Tag mehr", spool_id=other["id"],
-                                        number=other.get("location") or None, label=logic.label_of(other))
-        return released
 
     # --- Tarieren ---------------------------------------------------------------
     async def tare(self) -> dict:

@@ -7,10 +7,10 @@ from typing import Callable
 from . import config
 from .db import Database
 
-PLAIN_KEYS = ("spoolman_url", "scale_ip", "openrouter_model", "telegram_chat_id", "telegram_enabled",
+PLAIN_KEYS = ("spoolman_url", "scale_ip", "scale_server_url", "openrouter_model", "telegram_chat_id", "telegram_enabled",
               "empty_threshold_g", "telegram_reorder_enabled", "telegram_unpack_enabled", "default_min_spools")
 SECRET_KEYS = ("openrouter_api_key", "telegram_bot_token")
-INTERNAL_KEYS = ("password_hash", "telegram_offset", "leerspule_filament_id")
+INTERNAL_KEYS = ("password_hash", "telegram_offset", "leerspule_filament_id", "scale_token_hash", "scale_device_id")
 DEFAULT_EMPTY_THRESHOLD_G = 10.0
 DEFAULT_MIN_SPOOLS = 1.0
 
@@ -126,6 +126,8 @@ class Settings:
             "spoolman_url": self.spoolman_url,
             "spoolman_url_from_env": not self._values.get("spoolman_url") and bool(config.SPOOLMAN_URL_DEFAULT),
             "scale_ip": self.scale_ip,
+            "scale_server_url": self.get("scale_server_url"),
+            "scale_paired": bool(self.get("scale_token_hash")),
             "openrouter_model": self.openrouter_model,
             "openrouter_model_default": config.DEFAULT_OPENROUTER_MODEL,
             "telegram_chat_id": self.get("telegram_chat_id"),

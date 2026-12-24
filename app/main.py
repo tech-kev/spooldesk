@@ -23,6 +23,8 @@ from .services.inventory import InventoryService
 from .services.reels import ReelService
 from .services.reorder import ReorderService
 from .services.scale import ScaleService
+from .services.scale_device import DeviceScale
+from .services.scale_hub import ScaleHub
 from .services.spoolman_ws import SpoolmanWatcher
 from .services.telegram import TelegramService
 from .settings import Settings
@@ -31,6 +33,7 @@ from .spoolman import SpoolmanClient
 log = logging.getLogger("spooldesk")
 
 PUBLIC_PREFIXES = ("/static/", "/login", "/setup", "/healthz", "/favicon.ico", "/manifest.webmanifest",
+                   "/device/",  # Waage: eigene Token-Prüfung in routes/device.py
                    LOGIN_PATH, CALLBACK_PATH)
 
 
@@ -42,7 +45,7 @@ class Context:
     tracker: logic.SourceTracker
     spoolman: SpoolmanClient
     watcher: SpoolmanWatcher
-    scale: ScaleService
+    scale: ScaleHub
     inventory: InventoryService
     reels: ReelService
     telegram: TelegramService
@@ -60,8 +63,9 @@ async def build_context(db_path=None, *, start_services: bool = True, **override
     spoolman = overrides.get("spoolman") or SpoolmanClient(lambda: settings.spoolman_url, tracker)
     spoolman.tracker = tracker
     watcher = SpoolmanWatcher(spoolman, db, bus, tracker, **overrides.get("watcher_kwargs", {}))
-    scale = ScaleService(lambda: settings.scale_ip, db, bus, tracker, spoolman, watcher=watcher,
-                         **overrides.get("scale_kwargs", {}))
+    device = DeviceScale(settings, db, bus, tracker, spoolman, watcher=watcher, **overrides.get("device_kwargs", {}))
+    scale = ScaleHub(ScaleService(lambda: settings.scale_ip, db, bus, tracker, spoolman, watcher=watcher,
+                                  **overrides.get("scale_kwargs", {})), device)
 
     def on_settings_change(keys: set[str]) -> None:
         if "spoolman_url" in keys:
@@ -75,6 +79,9 @@ async def build_context(db_path=None, *, start_services: bool = True, **override
     await inventory.load()
     watcher.add_listener(inventory.on_spool_event)
     scale.add_tag_listener(inventory.on_tag)
+    device.inventory = inventory
+    watcher.add_listener(device.memory.on_spool_event)
+    watcher.add_connect_listener(device.memory.sync)
     reels = ReelService(spoolman, settings, db)
     telegram = TelegramService(settings, db, bus, spoolman, inventory, **overrides.get("telegram_kwargs", {}))
     watcher.add_measurement_listener(telegram.on_measurement)
@@ -162,7 +169,7 @@ def create_app(ctx_factory=None, oidc_config: OIDCConfig | None = None, oidc_tra
         response.headers.setdefault("X-Frame-Options", "DENY")
         return response
 
-    from .routes import api, inventory_api, pages, stock_api
+    from .routes import api, device, inventory_api, pages, stock_api
 
     app.include_router(pages.router)
     if app.state.oidc is not None:
@@ -175,6 +182,7 @@ def create_app(ctx_factory=None, oidc_config: OIDCConfig | None = None, oidc_tra
         app.add_middleware(SessionMiddleware, secret_key=secrets.token_urlsafe(32), session_cookie=STATE_COOKIE,
                            max_age=STATE_MAX_AGE, same_site="lax", https_only=oidc_cfg.secure_cookies)
     app.include_router(api.router)
+    app.include_router(device.router)
     app.include_router(inventory_api.router)
     app.include_router(stock_api.router)
 

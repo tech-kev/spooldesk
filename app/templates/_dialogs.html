@@ -133,7 +133,7 @@
   </div>
 </div>
 
-{# ----------------------------------------------------------------- Tag schreiben #}
+{# ----------------------------------------------------------------- Tag zuordnen #}
 <div x-data x-cloak>
   <div class="sheet-backdrop z-[55]" x-show="$store.writer.open" x-transition.opacity></div>
   <div class="sheet z-[56]" x-show="$store.writer.open" x-transition>
@@ -169,6 +169,13 @@
             </template>
           </div>
         </template>
+        {# Nur SpoolDesk-Waage: Tag gehört schon jemandem bzw. Warten abbrechen #}
+        <div class="mt-6 grid gap-2" x-show="$store.writer.cancellable">
+          <button type="button" class="btn btn-secondary w-full" x-show="$store.writer.conflict" @click="$store.writer.force()">
+            {{ icon("warn", "size-5") }}Trotzdem diesen Tag nehmen
+          </button>
+          <button type="button" class="btn btn-secondary w-full" @click="$store.writer.cancel()">Abbrechen</button>
+        </div>
         <div class="mt-6" x-show="$store.writer.phase === 'done'">
           <button type="button" class="btn btn-primary w-full" @click="$store.writer.close()">OK</button>
         </div>
@@ -223,18 +230,18 @@
             <p class="flex items-center gap-2 font-semibold text-sky-700 dark:text-sky-300">{{ icon("reel", "size-5") }}Leerspule · <span x-text="s.spulentyp_label"></span></p>
             <p class="mt-1 text-muted">Nr. <b x-text="s.number"></b> ist nur für ein Refill vom Typ <span x-text="s.spulentyp_label"></span> vergebbar.</p>
             <div class="mt-3 grid grid-cols-2 gap-2 [&_.btn]:text-sm">
-              <button type="button" class="btn btn-secondary" @click="actions.writeTag(s)" :disabled="!$store.status.scale.online">{{ icon("nfc", "size-5") }}Tag schreiben</button>
+              <button type="button" class="btn btn-secondary" @click="actions.writeTag(s)" :disabled="!$store.status.scale.online">{{ icon("nfc", "size-5") }}Tag zuordnen</button>
               <button type="button" class="btn btn-secondary text-rose-500" @click="actions.dissolveReel(s)">{{ icon("trash", "size-5") }}Auflösen</button>
             </div>
           </div>
         </template>
         <div class="mt-4 grid grid-cols-2 gap-2 [&_.btn]:text-sm" x-show="!s.archived">
           <button type="button" class="btn btn-success" x-show="s.state === 'verpackt'" @click="actions.unpack(s)">{{ icon("unbox", "size-5") }}Auspacken</button>
-          <button type="button" class="btn btn-secondary" @click="actions.writeTag(s)" :disabled="!$store.status.scale.online">{{ icon("nfc", "size-5") }}Tag schreiben</button>
+          <button type="button" class="btn btn-secondary" @click="actions.writeTag(s)" :disabled="!$store.status.scale.online">{{ icon("nfc", "size-5") }}Tag zuordnen</button>
           <button type="button" class="btn btn-secondary" @click="actions.number(s)">{{ icon("hash", "size-5") }}Nummer ändern</button>
           <button type="button" class="btn btn-secondary text-rose-500" @click="actions.archive(s)">{{ icon("archive", "size-5") }}Archivieren</button>
         </div>
-        <p class="mt-2 text-xs text-muted" x-show="!s.archived && !$store.status.scale.online">Tag schreiben geht nur, wenn die Waage online ist.</p>
+        <p class="mt-2 text-xs text-muted" x-show="!s.archived && !$store.status.scale.online">Tag zuordnen geht nur, wenn die Waage online ist.</p>
         <a class="btn btn-ghost btn-sm mt-2 w-full" x-show="s.filament_id && !s.placeholder" :href="'/bestand/' + s.filament_id">{{ icon("stack", "size-5") }}Bestand dieser Sorte</a>
 
         <h3 class="mt-6 mb-3 text-sm font-bold uppercase tracking-wide text-muted">Zeitleiste</h3>

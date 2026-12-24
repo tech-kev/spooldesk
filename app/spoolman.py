@@ -178,6 +178,10 @@ class SpoolmanClient:
         if self.tracker:
             self.tracker.mark_tool(spool_id, _acting_source.get())
 
+    async def measure_spool(self, spool_id: int, gross: float) -> dict:
+        """Bruttogewicht melden; Spoolman zieht das Leergewicht ab und setzt last_used."""
+        return await self.request("PUT", f"/spool/{int(spool_id)}/measure", json={"weight": gross})
+
     async def patch_spool(self, spool_id: int, data: dict) -> dict:
         self._mark(spool_id)
         return await self.request("PATCH", f"/spool/{int(spool_id)}", json=data)

@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS inventory_item (
     state              TEXT NOT NULL DEFAULT 'open',  -- open | weighed | confirmed
     measured_remaining REAL,               -- Rohwert nach FilaMan/Spoolman measure
     measured_at        REAL,
-    method             TEXT,               -- scale | manual
+    method             TEXT,               -- scale | direct | manual
     choice             TEXT,               -- minus_bag | raw | before (NULL = Default)
     initial_was_reset  INTEGER NOT NULL DEFAULT 0,
     changed_elsewhere  INTEGER NOT NULL DEFAULT 0,
@@ -108,6 +108,11 @@ CREATE TABLE IF NOT EXISTS reorder (
     prompt_created REAL,
     snoozed        INTEGER NOT NULL DEFAULT 0,  -- "Später": beim nächsten Wiegen erneut melden
     updated        REAL
+);
+CREATE TABLE IF NOT EXISTS scale_tag (
+    uid      TEXT PRIMARY KEY,            -- Tag-UID wie in Spoolman (extra.nfc_id)
+    spool_id INTEGER NOT NULL,            -- Spule, zu der der Tag zuletzt gehörte (auch archiviert)
+    updated  REAL NOT NULL
 );
 """
 
