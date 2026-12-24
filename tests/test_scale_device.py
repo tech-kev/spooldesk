@@ -502,6 +502,10 @@ async def test_pairing_and_back(rig):
     assert (await rig.http.post("/api/scale/pair/start", json={"ip": "10.0.0.5"})).json()["fw"] == "1.0.0"
     for url in ("https://spooldesk.example", "http://localhost:8218", "192.168.0.2:8218"):
         assert (await rig.http.post("/api/scale/pair", json={"ip": "10.0.0.5", "code": "123456", "url": url})).status_code == 409
+    before = len(seen)
+    r = await rig.http.post("/api/scale/pair", json={"ip": "10.0.0.5", "code": "123456", "url": "http://10.0.0.5"})
+    assert r.status_code == 409 and "Adresse der Waage" in r.json()["detail"]
+    assert len(seen) == before and not rig.device.paired  # sonst wäre die Waage mit sich selbst gekoppelt
     url = f"http://192.168.0.2:{rig.port}"
     r = await rig.http.post("/api/scale/pair", json={"ip": "10.0.0.5", "code": "000000", "url": url})
     assert r.json()["detail"] == "Der Code stimmt nicht." and not rig.device.paired
