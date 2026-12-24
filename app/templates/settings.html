@@ -129,7 +129,7 @@
                 <p class="text-sm text-muted">Mit der eigenen Firmware erkennt die Waage Tags nur noch, statt sie zu beschreiben. Gewicht, Tarieren und Updates laufen direkt über SpoolDesk.</p>
                 <ol class="list-decimal space-y-1 pl-5 text-sm text-muted">
                   <li><a class="font-semibold text-accent" href="/api/scale/firmware">Firmware herunterladen</a></li>
-                  <li>Auf der <a class="font-semibold text-accent" :href="'http://' + s.scale_ip + '/upgrade'" target="_blank" rel="noopener">Upgrade-Seite der Waage</a> hochladen. WLAN und Kalibrierung bleiben erhalten.</li>
+                  <li>Auf der <a class="font-semibold text-accent" :href="'http://' + s.scale_ip + '/upgrade'" target="_blank" rel="noopener">Upgrade-Seite der Waage</a> unter „Firmware Update“ hochladen. WLAN und Kalibrierung bleiben erhalten.</li>
                   <li>Warten, bis das Display einen Code zeigt, dann koppeln.</li>
                 </ol>
                 <button type="button" class="btn btn-primary w-full" @click="openPair()">Koppeln</button>
