@@ -363,7 +363,8 @@ class DeviceScale(ScaleBase):
     async def _show_spool(self, place, spool: dict, second: str | None = None) -> None:
         if second is None:
             rest = spool.get("remaining_weight")
-            second = f"Rest {rest:.0f} g" if isinstance(rest, (int, float)) else ""
+            # Die Waage erkennt genau diesen Wortlaut und zeigt den Rest groß an (docs/PROTOKOLL.md im Firmware-Repo)
+            second = f"Rest {round(rest)} g" if isinstance(rest, (int, float)) else ""
         await self._show(place, "spool", number_text(spool), short_label(spool), second)
 
     # --- Tag → Spule --------------------------------------------------------------------
@@ -766,6 +767,8 @@ class DeviceScale(ScaleBase):
             raise ScaleError("Die Waage braucht die Heimnetz-Adresse von SpoolDesk mit http://, z. B. http://192.168.x.x:8218")
         if parts.hostname in ("localhost", "::1") or parts.hostname.startswith("127."):
             raise ScaleError("Unter „localhost“ findet die Waage SpoolDesk nicht. Bitte die IP-Adresse im Heimnetz eintragen.")
+        if parts.hostname == ip:
+            raise ScaleError("Das ist die Adresse der Waage. Hier gehört die Adresse von SpoolDesk hin, z. B. http://192.168.x.x:8218")
         token = secrets.token_hex(32)
         data = await self._device_request("POST", ip, "/pair",
                                           {"code": code, "url": f"http://{parts.netloc}", "token": token})

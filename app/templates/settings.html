@@ -147,9 +147,9 @@
                     <input id="pairCode" class="input text-center text-2xl font-black tracking-[0.3em]" inputmode="numeric" maxlength="6" autocomplete="off" x-model="pair.code">
                   </div>
                   <div>
-                    <label class="label" for="pairUrl">Adresse von SpoolDesk im Heimnetz</label>
+                    <label class="label" for="pairUrl">Adresse von SpoolDesk (nicht der Waage)</label>
                     <input id="pairUrl" class="input" inputmode="url" placeholder="http://192.168.x.x:8218" x-model="pair.url">
-                    <p class="mt-1 text-xs text-muted">Hierhin verbindet sich die Waage. Mit http:// und IP-Adresse.</p>
+                    <p class="mt-1 text-xs text-muted">Unter dieser Adresse erreicht die Waage SpoolDesk im Heimnetz. Mit http://, IP-Adresse und Port.</p>
                   </div>
                 </div>
                 <p class="text-sm text-rose-500" x-show="pair.error" x-text="pair.error"></p>
