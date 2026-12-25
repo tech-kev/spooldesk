@@ -14,7 +14,7 @@
       <p class="truncate text-sm text-muted">
         <template x-if="$store.status.scale.online"><span x-text="$store.status.scale.ip"></span></template>
         <template x-if="!$store.status.scale.online">
-          <span x-text="isDevice ? 'Einschalten genügt, sie verbindet sich von selbst' : $store.status.scale.ip ? ($store.status.scale.retry_in ? 'Neuer Versuch automatisch (alle ' + $store.status.scale.retry_in + ' s)' : 'Verbinde …') : 'Keine IP eingetragen'"></span>
+          <span x-text="plug.on === false ? 'Steckdose ist aus' : isDevice ? (plug.on ? 'Verbindet sich gleich von selbst' : 'Einschalten genügt, sie verbindet sich von selbst') : $store.status.scale.ip ? ($store.status.scale.retry_in ? 'Neuer Versuch automatisch (alle ' + $store.status.scale.retry_in + ' s)' : 'Verbinde …') : 'Keine IP eingetragen'"></span>
         </template>
       </p>
     </div>
@@ -24,13 +24,28 @@
         {{ icon("refresh", "size-5") }}<span x-text="taring ? 'Tariere …' : 'Tarieren'"></span>
       </button>
     </template>
-    <template x-if="!isDevice && !$store.status.scale.online && $store.status.scale.ip">
+    <template x-if="!isDevice && !$store.status.scale.online && $store.status.scale.ip && plug.on !== false">
       <button type="button" class="btn btn-primary btn-sm" @click="$store.status.connectScale()">{{ icon("plug", "size-5") }}Jetzt verbinden</button>
     </template>
     <template x-if="!isDevice && !$store.status.scale.ip">
       <a href="/einstellungen" class="btn btn-secondary btn-sm">Einrichten</a>
     </template>
   </section>
+
+  {# Steckdose der Waage (Home Assistant) #}
+  <template x-if="plug.configured">
+    <section class="card flex items-center gap-4 p-4">
+      <div class="grid size-12 shrink-0 place-items-center rounded-2xl" :class="plug.on ? 'bg-emerald-500/15 text-emerald-500' : 'bg-card2 text-muted'">
+        {{ icon("power", "size-7") }}
+      </div>
+      <div class="min-w-0 flex-1">
+        <p class="font-bold">Steckdose</p>
+        <p class="text-sm" :class="plug.error ? 'text-rose-500' : 'text-muted'" x-text="plugText"></p>
+      </div>
+      <button type="button" role="switch" class="toggle disabled:opacity-50" :class="plug.on && 'toggle-on'" :aria-checked="plug.on ? 'true' : 'false'"
+              aria-label="Steckdose der Waage" @click="switchPlug(!plug.on)" :disabled="switching || plug.on === null"><span class="toggle-knob"></span></button>
+    </section>
+  </template>
 
   {# Live-Gewicht (nur SpoolDesk-Waage) #}
   <template x-if="isDevice && scale.online && scale.weight">
@@ -191,8 +206,11 @@
         <span class="absolute inset-0 rounded-full pulse-ring opacity-30" x-show="$store.status.scale.online"></span>
         <span class="relative grid size-24 place-items-center rounded-full bg-accent/15">{{ icon("nfc", "size-12") }}</span>
       </div>
-      <p class="text-lg font-bold" x-text="$store.status.scale.online ? 'Spule auf die Waage legen' : 'Waage ist aus'"></p>
-      <p class="max-w-sm text-sm text-muted" x-text="$store.status.scale.online ? 'Sobald der Tag gelesen ist, erscheint die Spule hier.' : 'Schalte die Waage ein – SpoolDesk verbindet sich automatisch.'"></p>
+      <p class="text-lg font-bold" x-text="$store.status.scale.online ? 'Spule auf die Waage legen' : (plug.on ? 'Waage ist noch nicht verbunden' : 'Waage ist aus')"></p>
+      <p class="max-w-sm text-sm text-muted" x-text="$store.status.scale.online ? 'Sobald der Tag gelesen ist, erscheint die Spule hier.' : (plug.on ? 'Die Steckdose ist an, SpoolDesk verbindet sich automatisch.' : 'Schalte die Waage ein – SpoolDesk verbindet sich automatisch.')"></p>
+      <template x-if="!$store.status.scale.online && plug.on === false">
+        <button type="button" class="btn btn-primary" @click="switchPlug(true)" :disabled="switching">{{ icon("power", "size-5") }}<span x-text="switching ? 'Schalte …' : 'Waage einschalten'"></span></button>
+      </template>
     </section>
   </template>
 

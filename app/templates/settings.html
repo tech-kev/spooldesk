@@ -25,13 +25,14 @@
        :class="tests.{{ kind }}.ok ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'">
     <span class="mt-0.5" x-show="tests.{{ kind }}.ok">{{ icon("check", "size-5") }}</span>
     <span class="mt-0.5" x-show="!tests.{{ kind }}.ok">{{ icon("x", "size-5") }}</span>
-    <span x-text="{{ 'testSpoolmanText()' if kind == 'spoolman' else 'testScaleText()' }}"></span>
+    <span x-text="{{ {'spoolman': 'testSpoolmanText()', 'plug': 'testPlugText()'}.get(kind, 'testScaleText()') }}"></span>
   </div>
 </template>
 {% endmacro %}
 {% block content %}
 <div x-data="mergePage(settingsPage(), {
   testSpoolmanText() { const t = this.tests.spoolman; return t.ok ? 'Verbunden – Spoolman ' + t.version + (t.warning ? ' · ' + t.warning : '') : t.error; },
+  testPlugText() { const t = this.tests.plug; return t.ok ? t.name + ' ist ' + (t.on ? 'an' : 'aus') : t.error; },
   testScaleText() { const t = this.tests.scale; return t.ok ? 'FilaMan antwortet' + (t.heartbeat && t.heartbeat.freeHeap !== undefined ? ' · freier Speicher ' + t.heartbeat.freeHeap + ' KB' : '') + (t.heartbeat && t.heartbeat.spoolman_connected !== undefined ? ' · FilaMan↔Spoolman ' + (t.heartbeat.spoolman_connected ? 'ok' : 'getrennt') : '') : t.error; }
 })" x-cloak class="space-y-4">
 
@@ -162,6 +163,25 @@
           </section>
         </div>
       </template>
+
+      {# Steckdose der Waage #}
+      <section class="card space-y-3 p-4">
+        <h2 class="flex items-center gap-2 font-bold">{{ icon("power", "size-5") }}Steckdose der Waage (Home Assistant)</h2>
+        <p class="text-sm text-muted">Ist alles eingetragen, schaltest du die Waage auf der Startseite ein und aus.</p>
+        <div>
+          <label class="label" for="haUrl">Adresse von Home Assistant</label>
+          <input id="haUrl" class="input" inputmode="url" placeholder="http://192.168.x.x:8123" x-model="form.ha_url">
+        </div>
+        <div>
+          <label class="label" for="haEntity">Entität der Steckdose</label>
+          <input id="haEntity" class="input" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="switch.waage" x-model="form.scale_plug_entity">
+        </div>
+        <button type="button" class="btn btn-primary w-full" @click="save(['ha_url', 'scale_plug_entity'], 'Steckdose')" :disabled="saving">Adresse und Entität speichern</button>
+        {{ secret("ha_token", "Zugangstoken", "eyJ…") }}
+        <p class="text-xs text-muted">In Home Assistant: Profil → Sicherheit → Langlebige Zugriffstoken → Token erstellen.</p>
+        <button type="button" class="btn btn-secondary w-full" @click="testPlug()" :disabled="testing.plug || !s.secrets.ha_token" x-text="testing.plug ? 'Teste …' : 'Testen (schaltet nicht)'"></button>
+        {{ testresult("plug") }}
+      </section>
 
       {# KI-Import #}
       <section class="card space-y-3 p-4">

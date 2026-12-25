@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Callable
 
 from .scale import ScaleService
@@ -14,6 +15,7 @@ class ScaleHub:
         self.legacy = legacy
         self.device = device
         self._started = False
+        self._tasks: set[asyncio.Task] = set()
 
     @property
     def active(self) -> ScaleService | DeviceScale:
@@ -57,6 +59,25 @@ class ScaleHub:
     def reconnect_now(self) -> None:
         if not self.device.paired:
             self.legacy.reconnect_now()
+
+    # --- Steckdose ---------------------------------------------------------------
+    def power_off_blocked(self) -> str:
+        """Grund, warum der Waage gerade nicht der Strom genommen werden darf (leer = darf)."""
+        update = self.device.update
+        if self.device.paired and update and update["state"] in ("running", "restarting"):
+            return "Die Waage wird gerade aktualisiert, bitte jetzt nicht ausschalten"
+        if self.job:
+            return "Gerade wird ein Tag zugeordnet, bitte danach ausschalten"
+        return ""
+
+    def on_power(self, on: bool) -> None:
+        """Steckdose geschaltet: mit Strom gleich verbinden, ohne Strom nicht erst auf die Zeitüberschreitung warten."""
+        if on:
+            self.reconnect_now()
+        elif self.online:
+            task = asyncio.create_task(self.active.disconnect())
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
 
     def add_tag_listener(self, callback: Callable) -> None:
         self.legacy.add_tag_listener(callback)

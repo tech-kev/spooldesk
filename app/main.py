@@ -25,6 +25,7 @@ from .services.reorder import ReorderService
 from .services.scale import ScaleService
 from .services.scale_device import DeviceScale
 from .services.scale_hub import ScaleHub
+from .services.scale_plug import ScalePlug
 from .services.spoolman_ws import SpoolmanWatcher
 from .services.telegram import TelegramService
 from .settings import Settings
@@ -46,6 +47,7 @@ class Context:
     spoolman: SpoolmanClient
     watcher: SpoolmanWatcher
     scale: ScaleHub
+    plug: ScalePlug
     inventory: InventoryService
     reels: ReelService
     telegram: TelegramService
@@ -66,6 +68,11 @@ async def build_context(db_path=None, *, start_services: bool = True, **override
     device = DeviceScale(settings, db, bus, tracker, spoolman, watcher=watcher, **overrides.get("device_kwargs", {}))
     scale = ScaleHub(ScaleService(lambda: settings.scale_ip, db, bus, tracker, spoolman, watcher=watcher,
                                   **overrides.get("scale_kwargs", {})), device)
+
+    plug = ScalePlug(settings, db, bus, **overrides.get("plug_kwargs", {}))
+    plug.blocked = scale.power_off_blocked
+    plug.on_power = scale.on_power
+    settings.on_change(plug.on_settings_change)
 
     def on_settings_change(keys: set[str]) -> None:
         if "spoolman_url" in keys:
@@ -99,17 +106,20 @@ async def build_context(db_path=None, *, start_services: bool = True, **override
     filaments = FilamentWatcher(spoolman, **overrides.get("filament_watcher_kwargs", {}))
     filaments.add_listener(reorder.on_filament_event)
     settings.on_change(lambda keys: filaments.reconnect_now() if "spoolman_url" in keys else None)
-    ctx = Context(db, settings, bus, tracker, spoolman, watcher, scale, inventory, reels, telegram, reorder, filaments)
+    ctx = Context(db, settings, bus, tracker, spoolman, watcher, scale, plug, inventory, reels, telegram, reorder,
+                  filaments)
     if start_services:
         await watcher.start()
         await filaments.start()
         await scale.start()
+        await plug.start()
         await telegram.start()
     return ctx
 
 
 async def shutdown_context(ctx: Context) -> None:
     await ctx.telegram.stop()
+    await ctx.plug.stop()
     await ctx.scale.stop()
     await ctx.filaments.stop()
     await ctx.watcher.stop()

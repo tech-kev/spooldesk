@@ -39,6 +39,8 @@ Stammsortiment und protokolliert jede Änderung.
   Leerspule* zu setzen (Nummer eintippen). Liegt eine **freie Leerspule** auf, fragt die Startseite „welches Refill kommt
   drauf?“ – siehe [Leerspulen](#leerspulen). Ist die Waage verbunden, setzt *Tarieren* sie auf 0 g (FilaMan-Befehl
   `{"type":"scale","payload":"tare"}`, landet im Verlauf). Liegt dabei noch ein Tag auf, fragt SpoolDesk vorher nach.
+  Hängt die Waage an einer Steckdose in Home Assistant, lässt sie sich hier ein- und ausschalten – siehe
+  [Steckdose der Waage](#steckdose-der-waage-home-assistant).
 - **Spulen:** Liste mit Filter nach Zustand (*Alle aktiven*, *Unbeschriftet*, *Verpackt*, *Im Einsatz*, *Leerspulen*;
   archivierte leere Spulen werden nicht angezeigt – sie bleiben in Spoolman und im Verlauf) und Suche nach
   Nummer/Hersteller/Farbe, dazu die
@@ -420,6 +422,30 @@ SpoolDesk im Heimnetz mit `http://` und IP, nicht die öffentliche Domain.
 dem Koppeln (gespeichert ist nur sein SHA-256). Weil `nfc_id` beim Archivieren geleert wird, merkt sich SpoolDesk in der
 Tabelle `scale_tag`, zu welcher Spule ein Tag zuletzt gehörte. So werden Leerspulen weiter erkannt.
 
+## Steckdose der Waage (Home Assistant)
+
+SpoolDesk schaltet die Waage über eine Steckdose in Home Assistant ein und aus. Ohne Einrichtung bleibt die Karte
+ausgeblendet.
+
+| Startseite | Einstellungen |
+|---|---|
+| ![Steckdose](screenshots/29-waage-steckdose.png) | ![Einstellungen](screenshots/30-steckdose-einstellungen.png) |
+
+**Einrichten** (Einstellungen → Steckdose der Waage):
+
+1. Adresse von Home Assistant (z. B. `http://192.168.x.x:8123`) und Entität (`switch.…` oder `input_boolean.…`) speichern.
+2. In Home Assistant unter *Profil → Sicherheit → Langlebige Zugriffstoken* ein Token erstellen und speichern. Es hat
+   dieselben Rechte wie der Benutzer, der es erstellt, ein eigener Benutzer ohne Adminrechte genügt.
+3. *Testen* zeigt Name und Zustand der Steckdose, ohne zu schalten.
+
+**Verhalten**
+
+- Erfolg wird erst gemeldet, wenn Home Assistant den neuen Zustand zeigt (höchstens 6 s). Danach verbindet bzw. trennt
+  SpoolDesk die Waage sofort. Jedes Schalten steht im Verlauf.
+- Solange SpoolDesk irgendwo offen ist, fragt es den Zustand alle 10 s ab. So stimmt die Anzeige auch, wenn die
+  Steckdose woanders geschaltet wurde.
+- Während eines Firmware-Updates oder solange ein Tag zugeordnet wird, lässt sich die Waage hier nicht ausschalten.
+
 ## Setup
 
 ### Docker / Portainer (empfohlen)
@@ -474,6 +500,8 @@ Alle Einstellungen liegen in SQLite (`/app/data/spooldesk.db`) und werden über 
 - **Waage:** Koppeln, Kalibrieren, Zustand und Update der [SpoolDesk-Waage](#spooldesk-waage). Mit FilaMan stattdessen
   die **Waagen-IP** mit Test-Button (Heartbeat). Bitte die **IP statt `filaman.local`** eintragen – mDNS funktioniert im
   Container meist nicht. Am besten im Router eine feste IP für die Waage vergeben.
+- **Steckdose der Waage:** `ha_url`, `scale_plug_entity` und Zugangstoken (Secret) für Home Assistant – siehe
+  [Steckdose der Waage](#steckdose-der-waage-home-assistant).
 - **OpenRouter-API-Key + Modell** (Default `google/gemini-2.5-flash`, frei änderbar; das Modell muss Bilder und PDFs
   verarbeiten können).
 - **Bestand & Nachkauf:** *Standard-Mindestbestand* `default_min_spools` in Spulen (Default 1, Zahl ≥ 0) – gilt für
@@ -482,7 +510,7 @@ Alle Einstellungen liegen in SQLite (`/app/data/spooldesk.db`) und werden über 
   *Auspack-Frage* (`telegram_unpack_enabled`, beide Default an), Bot-Token (Secret), Chat-ID, Schwelle
   `empty_threshold_g` (Standard 10 g, Zahl ≥ 0), *Testnachricht senden* und Status (verbunden / Fehler mit Text) –
   siehe [Telegram](#telegram).
-- **Secrets** (API-Key, Bot-Token) werden nie an den Browser zurückgegeben – nur „gesetzt ●●●●“ mit *Ersetzen*/*Löschen*.
+- **Secrets** (API-Key, Bot-Token, Home-Assistant-Token) werden nie an den Browser zurückgegeben – nur „gesetzt ●●●●“ mit *Ersetzen*/*Löschen*.
 - **Passwort ändern** (meldet alle anderen Geräte ab), **Verlauf löschen** (mit Bestätigung).
 - **Alt-Daten übernehmen:** erscheint, wenn aktive Spulen den Ort „Verpackt“ haben (alte Konvention). Übernehmen setzt
   `verpackt=true` und leert den Ort, sodass die Spulen unter *Beschriften* auftauchen.
@@ -718,5 +746,6 @@ Filament-Wechsel, Prüfung vor der Aktion, Ablauf, keine Meldungen während der 
 zugeordnet, nicht bei unverpackten/archivierten Spulen, Ersetzen, Ja mit Merge und anschließender Leer-Prüfung, Nein,
 schon ausgepackt, Schließen bei Auspacken in der UI, keine Leer-Frage solange verpackt, Migration alter DBs),
 SpoolDesk-Waage (Token, Wiederholungen, Ausfall von Spoolman, Zuordnen, Inventur, Update, Koppeln, Tag-Gedächtnis),
+Steckdose der Waage (Schalten, Fehler von Home Assistant, Sperre beim Update, Abfrage nur bei offener Seite),
 Filament-Extra-Merge und Anlegen der Filament-Felder, dynamische Filter (Feldtypen → Filterart, Werte kodieren) sowie
 die neuen API-Routen inkl. Login-Schutz.

@@ -20,6 +20,11 @@ class EventBus:
     def unsubscribe(self, queue: asyncio.Queue) -> None:
         self._subscribers.discard(queue)
 
+    @property
+    def active(self) -> bool:
+        """Hört gerade jemand zu (mindestens eine offene Seite)?"""
+        return bool(self._subscribers)
+
     def publish(self, event: str, data: Any = None) -> None:
         message = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
         for queue in list(self._subscribers):

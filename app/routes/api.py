@@ -15,7 +15,8 @@ from pydantic import BaseModel, Field
 from .. import auth, importer, logic, scale_firmware
 from ..services.reels import ReelError
 from ..services.scale import ScaleError
-from ..settings import SECRET_KEYS, normalize_host, normalize_url
+from ..services.scale_plug import PlugError
+from ..settings import SECRET_KEYS, normalize_host, normalize_url, valid_plug_entity
 from ..spoolman import SpoolmanError
 
 log = logging.getLogger(__name__)
@@ -58,13 +59,14 @@ def _summaries(ctx, spools: list[dict]) -> tuple[list[dict], dict[int, dict]]:
 async def status(request: Request):
     ctx = ctx_of(request)
     return {"scale": ctx.scale.status(), "spoolman": ctx.watcher.status(), "telegram": ctx.telegram.status(),
-            "reorder": ctx.reorder.counts}
+            "plug": ctx.plug.status(), "reorder": ctx.reorder.counts}
 
 
 @router.get("/events")
 async def events(request: Request):
     ctx = ctx_of(request)
     queue = ctx.bus.subscribe()
+    ctx.plug.wake()
 
     async def stream():
         try:
@@ -72,6 +74,7 @@ async def events(request: Request):
             yield f"event: scale_status\ndata: {json.dumps(ctx.scale.status(), default=str)}\n\n"
             yield f"event: spoolman_status\ndata: {json.dumps(ctx.watcher.status(), default=str)}\n\n"
             yield f"event: telegram_status\ndata: {json.dumps(ctx.telegram.status(), default=str)}\n\n"
+            yield f"event: plug_status\ndata: {json.dumps(ctx.plug.status())}\n\n"
             yield f"event: reorder\ndata: {json.dumps(ctx.reorder.counts)}\n\n"
             while True:
                 if await request.is_disconnected():
@@ -348,6 +351,29 @@ async def scale_tare(request: Request):
     return await _scale(ctx_of(request).scale.tare())
 
 
+class PlugBody(BaseModel):
+    on: bool
+
+
+@router.post("/scale/plug")
+async def scale_plug(request: Request, body: PlugBody):
+    """Steckdose der Waage über Home Assistant schalten."""
+    try:
+        return await ctx_of(request).plug.switch(body.on)
+    except PlugError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/scale/plug/test")
+async def scale_plug_test(request: Request):
+    """Gespeicherte Adresse, Token und Entität prüfen, ohne zu schalten."""
+    plug = ctx_of(request).plug
+    if not plug.configured:
+        raise HTTPException(400, "Bitte zuerst Adresse, Entität und Token speichern.")
+    status = await plug.refresh()
+    return {"ok": not status["error"], **status}
+
+
 class MeasureBody(BaseModel):
     spool_id: int
 
@@ -516,12 +542,17 @@ class SettingsBody(BaseModel):
     telegram_reorder_enabled: bool | None = None
     telegram_unpack_enabled: bool | None = None
     default_min_spools: float | None = Field(default=None, ge=0, le=1000)
+    ha_url: str | None = None
+    scale_plug_entity: str | None = None
 
 
 @router.put("/settings")
 async def put_settings(request: Request, body: SettingsBody):
     ctx = ctx_of(request)
     values = {k: v for k, v in body.model_dump().items() if v is not None}
+    entity = (values.get("scale_plug_entity") or "").strip()
+    if entity and not valid_plug_entity(entity):
+        raise HTTPException(400, "Die Entität muss mit switch. oder input_boolean. beginnen, z. B. switch.waage")
     for key in ("telegram_enabled", "telegram_reorder_enabled", "telegram_unpack_enabled"):
         if key in values:
             values[key] = "1" if values[key] else "0"

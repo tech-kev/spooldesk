@@ -132,6 +132,11 @@ class ScaleService(ScaleBase):
         if self._ws is not None:
             asyncio.create_task(self._ws.close())
 
+    async def disconnect(self) -> None:
+        """Verbindung schließen; die Schleife versucht es danach wie gewohnt weiter."""
+        if self._ws is not None:
+            await self._ws.close()
+
     @property
     def ip(self) -> str:
         return self._get_ip()
@@ -196,6 +201,7 @@ class ScaleService(ScaleBase):
             await asyncio.wait_for(self._wake.wait(), timeout)
         except asyncio.TimeoutError:
             pass
+        self._skip_wait = False  # schon durch das Aufwecken erledigt, sonst entfiele auch die nächste Wartezeit
 
     async def _on_connected(self) -> None:
         self.online = True

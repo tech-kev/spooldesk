@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from typing import Callable
+from urllib.parse import urlsplit
 
 from . import config
 from .db import Database
 
 PLAIN_KEYS = ("spoolman_url", "scale_ip", "scale_server_url", "openrouter_model", "telegram_chat_id", "telegram_enabled",
-              "empty_threshold_g", "telegram_reorder_enabled", "telegram_unpack_enabled", "default_min_spools")
-SECRET_KEYS = ("openrouter_api_key", "telegram_bot_token")
+              "empty_threshold_g", "telegram_reorder_enabled", "telegram_unpack_enabled", "default_min_spools",
+              "ha_url", "scale_plug_entity")
+SECRET_KEYS = ("openrouter_api_key", "telegram_bot_token", "ha_token")
 INTERNAL_KEYS = ("password_hash", "telegram_offset", "leerspule_filament_id", "scale_token_hash", "scale_device_id")
 DEFAULT_EMPTY_THRESHOLD_G = 10.0
 DEFAULT_MIN_SPOOLS = 1.0
@@ -30,6 +33,20 @@ def normalize_host(value: str) -> str:
         if value.lower().startswith(prefix):
             value = value[len(prefix):]
     return value.split("/")[0].strip()
+
+
+def normalize_origin(url: str) -> str:
+    """Nur Schema, Host und Port, damit auch eine aus dem Browser kopierte Adresse mit Pfad passt."""
+    try:
+        parts = urlsplit(normalize_url(url))
+    except ValueError:
+        return ""
+    return f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
+
+
+def valid_plug_entity(entity: str) -> bool:
+    """Nur schaltbare Entitäten; der Wert landet in der URL zu Home Assistant."""
+    return re.fullmatch(r"(switch|input_boolean)\.[a-z0-9_]+", entity) is not None
 
 
 class Settings:
@@ -103,6 +120,8 @@ class Settings:
                 value = normalize_url(value)
             if key == "scale_ip" and value is not None:
                 value = normalize_host(value)
+            if key == "ha_url" and value is not None:
+                value = normalize_origin(value)
             if isinstance(value, str):
                 value = value.strip()
             if value == "":
@@ -136,5 +155,7 @@ class Settings:
             "telegram_reorder_enabled": self.telegram_reorder_enabled,
             "telegram_unpack_enabled": self.telegram_unpack_enabled,
             "default_min_spools": self.default_min_spools,
+            "ha_url": self.get("ha_url"),
+            "scale_plug_entity": self.get("scale_plug_entity"),
             "secrets": {key: bool(self._values.get(key)) for key in SECRET_KEYS},
         }

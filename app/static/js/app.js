@@ -106,6 +106,7 @@ const ACTION_LABELS = {
   extra_changed: "Extrafelder geändert", low: "Unter Mindestbestand", notified: "Nachkauf gemeldet",
   ordered: "Als bestellt markiert", reopened: "Bestellung zurückgenommen", later: "Nachkauf: später",
   done: "Nachkauf erledigt", tare: "Waage tariert",
+  plug_on: "Steckdose an", plug_off: "Steckdose aus",
 };
 const HISTORY_KIND_LABELS = { stock: "Bestand", reorder: "Nachkauf", unpack: "Auspack-Frage" };
 function historyTitle(e) {
@@ -510,6 +511,7 @@ document.addEventListener("alpine:init", () => {
     spoolman: { online: false },
     telegram: { state: "off" },
     reorder: { low: 0, ordered: 0 },
+    plug: { configured: false, on: null, name: "", error: "" },
     sse: null,
     init() { if (!document.body.dataset.auth) this.connect(); },
     connect() {
@@ -528,6 +530,7 @@ document.addEventListener("alpine:init", () => {
       es.addEventListener("write_progress", (ev) => Alpine.store("writer").progress(JSON.parse(ev.data)));
       es.addEventListener("inventory", (ev) => window.dispatchEvent(new CustomEvent("inventory-state", { detail: JSON.parse(ev.data) })));
       es.addEventListener("telegram_status", (ev) => { this.telegram = JSON.parse(ev.data); });
+      es.addEventListener("plug_status", (ev) => { this.plug = JSON.parse(ev.data); });
       es.addEventListener("reorder", (ev) => { this.reorder = JSON.parse(ev.data); });
       es.addEventListener("filament_changed", (ev) => window.dispatchEvent(new CustomEvent("filament-changed", { detail: JSON.parse(ev.data) })));
       es.onerror = () => { /* Browser verbindet selbst neu (retry: 3000) */ };
@@ -750,6 +753,20 @@ function scalePage() {
     },
     get scale() { return Alpine.store("status").scale; },
     get tag() { return this.scale.tag || { state: "none" }; },
+    get plug() { return Alpine.store("status").plug; },
+    get plugText() {
+      if (this.switching) return "Schalte …";
+      return this.plug.error || { true: "an", false: "aus", null: "Frage Home Assistant …" }[this.plug.on];
+    },
+    switching: false,
+    async switchPlug(on) {
+      if (this.switching) return;
+      this.switching = true;
+      try {
+        Alpine.store("status").plug = await api("POST", "/api/scale/plug", { on });
+        toast(on ? "Waage eingeschaltet" : "Waage ausgeschaltet", "success");
+      } catch (e) { toast(e.message, "error"); } finally { this.switching = false; }
+    },
     sync(now, prev) {
       const tag = (now && now.tag) || { state: "none" };
       if (tag.state === "spool") {
@@ -1308,10 +1325,11 @@ function mergePage(...parts) {
 
 function settingsPage() {
   return mergePage(scaleSettings(), {
-    s: null, form: { spoolman_url: "", scale_ip: "", openrouter_model: "", telegram_chat_id: "", empty_threshold_g: 10, default_min_spools: 1 },
-    secretEdit: { openrouter_api_key: false, telegram_bot_token: false },
-    secretVal: { openrouter_api_key: "", telegram_bot_token: "" },
-    tests: { spoolman: null, scale: null, telegram: null }, testing: { spoolman: false, scale: false, telegram: false },
+    s: null, form: { spoolman_url: "", scale_ip: "", openrouter_model: "", telegram_chat_id: "", empty_threshold_g: 10, default_min_spools: 1,
+      ha_url: "", scale_plug_entity: "" },
+    secretEdit: { openrouter_api_key: false, telegram_bot_token: false, ha_token: false },
+    secretVal: { openrouter_api_key: "", telegram_bot_token: "", ha_token: "" },
+    tests: { spoolman: null, scale: null, telegram: null, plug: null }, testing: { spoolman: false, scale: false, telegram: false, plug: false },
     pw: { current: "", new: "", new2: "" }, legacy: [], saving: false,
     async init() {
       await this.load();
@@ -1322,7 +1340,7 @@ function settingsPage() {
         this.s = await api("GET", "/api/settings");
         this.form = { spoolman_url: this.s.spoolman_url, scale_ip: this.s.scale_ip, openrouter_model: this.s.openrouter_model,
           telegram_chat_id: this.s.telegram_chat_id, empty_threshold_g: this.s.empty_threshold_g,
-          default_min_spools: this.s.default_min_spools };
+          default_min_spools: this.s.default_min_spools, ha_url: this.s.ha_url, scale_plug_entity: this.s.scale_plug_entity };
       } catch (e) { toast(e.message, "error"); }
     },
     async loadLegacy() {
@@ -1381,6 +1399,11 @@ function settingsPage() {
         const r = await api("POST", "/api/telegram/test");
         this.tests.telegram = r; Alpine.store("status").telegram = r.status;
       } catch (e) { this.tests.telegram = { ok: false, error: e.message }; } finally { this.testing.telegram = false; }
+    },
+    async testPlug() {
+      this.testing.plug = true; this.tests.plug = null;
+      try { this.tests.plug = await api("POST", "/api/scale/plug/test"); }
+      catch (e) { this.tests.plug = { ok: false, error: e.message }; } finally { this.testing.plug = false; }
     },
     tgStatusText() {
       const t = Alpine.store("status").telegram || {};
